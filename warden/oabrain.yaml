@@ -1,0 +1,146 @@
+# SPDX-FileCopyrightText: The Open Annihilation Authors; see COPYRIGHT
+# SPDX-License-Identifier: GPL-3.0-only
+
+oabrain: 1
+id: warden
+name: Warden
+description: "A computer player trained on thousands of recorded games between strong players. Neural networks trained on those games choose what it builds, where it places its defences, when its army attacks and how it judges its chances; rules of its own run the fight: focus fire on damaged units, kiting, the hunt for the enemy commander, a commander kept safe once the battle is underway, and, late in a game, nuclear launchers and anti-nukes aimed where the blast costs the enemy the most metal. Hard plays all of it. Medium leaves out the nukes, the hunt for the commander and the kiting. Easy also leaves out focus fire, massed waves, radar tracking, the safe commander and upgrades, and thinks about its army half as often."
+version: "1.0"
+author:
+  name: SteveG
+tags: [learned]
+works-with: ["*"]
+requires:
+  engine: ">= 0.9.8"
+levels:
+  - id: learned
+    name: Hard
+    difficulty: hard
+  - id: learned-medium
+    name: Medium
+    difficulty: medium
+  - id: learned-easy
+    name: Easy
+    difficulty: easy
+options:
+  net_strategy:
+    type: toggle
+    label: Strategy plan every ten seconds (testing)
+    default: true
+  net_value:
+    type: choice
+    label: Chance of winning for retreat and expansion (testing)
+    default: plain
+    values: [none, plain, commander]
+  net_enemy:
+    type: toggle
+    label: Projected enemy force for counters (testing)
+    default: true
+  net_army:
+    type: toggle
+    label: Army network moves the squads (testing)
+    default: true
+  opening:
+    type: choice
+    label: Opening rules, each value adding one (testing)
+    default: tempo
+    values: [free, water, plant, army, metal, home, tempo]
+  afford_minutes:
+    type: number
+    label: Start nothing slower to afford than this, in minutes (0 off)
+    default: 3
+    min: 0
+    max: 10
+    step: 0.5
+  finish:
+    type: choice
+    label: Go for the enemy commander, each value adding one (testing)
+    default: all-in-60
+    values: [none, ahead, air, all-in-80, all-in-60, all-in-40]
+  pull_back:
+    type: number
+    label: Pull back below this ratio where it fights (0 off)
+    default: 0
+    min: 0
+    max: 2
+    step: 0.1
+  commander_radius:
+    type: number
+    label: Commander builds within this share of the way (0 off)
+    default: 0.3
+    min: 0
+    max: 1
+    step: 0.05
+  work:
+    type: choice
+    label: The army at work, each value adding one (testing)
+    default: split
+    values: [classic, go, aim, split]
+  reach:
+    type: choice
+    label: Build what can reach the enemy, each value adding one (testing)
+    default: mix
+    values: [none, reach, mix, use, carry]
+  reach_extractors:
+    type: number
+    label: Reach mix waits for this many extractors (testing)
+    default: 3
+    min: 0
+    max: 10
+    step: 1
+  tactics:
+    type: choice
+    label: Tactics in a fight, each value adding one (testing)
+    default: home
+    values: [classic, commander, home, gather, focus, repair, cover]
+  repair_share:
+    type: number
+    label: Units below this health share go back for repair (0 off)
+    default: 0.4
+    min: 0
+    max: 0.9
+    step: 0.05
+  defence:
+    type: choice
+    label: Defence rules, each adding one (testing)
+    default: sites
+    values: [none, share, limit, sites, predict, prepare, punish]
+  defence_metal:
+    type: number
+    label: Metal of defences on the first wave's approach (0 none)
+    default: 600
+    min: 0
+    max: 4000
+    step: 100
+networks:
+  - id: production
+    file: "nets/production.oann"
+    sha256: "b11cdcd6298724f324e43b349e7accf605fb3030ed4a6cbbb68a3aaa7725730c"
+  - id: key
+    file: "nets/key.oann"
+    sha256: "8877a914a4d10899ec3f46c708264b7e27da839245d79a0d386110b0810421da"
+  - id: matchup
+    file: "nets/matchup.oann"
+    sha256: "946030ecc68fba5a63a4875d4b2a8a773bd1971bd0968d19bf01ce55f33df0ed"
+  - id: value
+    file: "nets/value.oann"
+    sha256: "389576654b20af99e01f15596c74c5e79a407cb5307ebdc841083f21eea8e153"
+  - id: strategy
+    file: "nets/strategy.oann"
+    sha256: "485f277b577a2c6a5715da6857fcc3ade2229a25b078c95c9493e320f2683095"
+  - id: army
+    file: "nets/army.oann"
+    sha256: "16c5676c0106a3d86bb1229ba2af35536c47a48ffda6554d186645a2cdf3b717"
+  - id: enemy
+    file: "nets/enemy.oann"
+    sha256: "805eadf95372d30bdc18fdc62522da89b260cb1e7909459f6a7e9482c393fdea"
+  - id: work_go
+    file: "nets/work_go.oann"
+    sha256: "1e9f9eb08008cc34ee5816b5285de2c4350481446d2f7aa1ff4fb40be0a643b4"
+  - id: work_aim
+    file: "nets/work_aim.oann"
+    sha256: "78f62acdaec85d779719c93dc0998d476bf0b26999c4c10659c6b0ca0cd6cba8"
+  - id: sites
+    file: "nets/sites.oann"
+    sha256: "0581610f3893681b5f64cfd91975474e112308f25d01b9985f1da90a7a4afb72"
+entry: brain.lua
