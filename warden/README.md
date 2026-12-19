@@ -14,10 +14,14 @@ between strong players. By SteveG.
 Neural networks trained on those games make its big decisions:
 
 - **what to build**, scored over every builder's menu at each pick;
-- **its plan**: how much to spend on economy, army and defence as the game goes;
+- **its plan**: how much to spend on economy, army and tech as the game goes;
 - **where its defences stand**, on the lanes and high ground the enemy comes by;
-- **when its army goes**, where it heads and when it pulls back;
-- **how its chances look**, and what the enemy has built that it has not seen.
+- **where its squads go**, when its strike groups launch and where they head;
+- **what the enemy has built** that it has not seen.
+
+A formula fitted to the same games judges its chances: when they look poor
+its strike groups come home, and when they look good it spends more on its
+economy.
 
 Rules of its own run the fight and the late game. Each rule reads the
 units', weapons' and map's own numbers, so it plays any mod, not only the
@@ -70,7 +74,9 @@ oa-tool brain check warden.oabrain --game-dir /path/to/totala --level learned
 - `brain.lua` and `lua/`: the player, in Lua. It began as a copy of the
   engine's Classic brain, and the networks and rules above took over its
   decisions one by one.
-- `nets/`: the trained networks, as `.oann` files the engine runs.
+- `nets/`: the trained networks, as `.oann` files the engine runs. Seven of
+  the ten play; `value`, `key` and `matchup` stay idle, because simpler fits
+  did as well in testing.
 - `lua/*table.lua`: tables fitted to the same recorded games, such as where
   strong players keep their commander and how dear their armies and fleets
   are at each minute.
