@@ -93,7 +93,63 @@ opening.active = false
 -- Fighting units that make an army (rules.attack_wave, Classic's wave).
 opening.army_size = 6
 -- Decisions each rule moved and sites refused, for the status lines.
-opening.counts = {plant = 0, army = 0, metal = 0, home = 0, afford = 0, tempo = 0}
+-- R43 round 22 (decision 94): the builder floor. While the seat has fewer than BUILDER_FLOOR mobile builders
+-- besides its commander, finished or not, a plant whose menu offers a mobile builder draws only its builders.
+-- In one mod the production network ranked a plant's builders third to fifth of eight, so the commander alone
+-- built the economy and the seat's metal never grew; the army rule's one-builder limit gives way to it.
+-- 0 turns it off (round 21's play).
+opening.BUILDER_FLOOR = 2
+-- R43 round 25 (decision 97): the floor grows with the game. From BUILDER_FLOOR it rises by one every
+-- BUILDER_EVERY ticks to BUILDER_MOST; below that growing floor (and at or above BUILDER_FLOOR) a plant's
+-- mobile builders gain BUILDER_LIFT, without the rest being left out. One mod's computer players kept 6 to 13
+-- builders by minute eight against the seat's two, and took every extractor the seat's two did not reach.
+-- BUILDER_LIFT 0 plays as round 24 did.
+opening.BUILDER_EVERY = 3600
+opening.BUILDER_MOST = 8
+opening.BUILDER_LIFT = math.log(8)
+-- R43 round 23 (decision 95): the first plant. While the seat has started no plant, a plant that costs
+-- PLANT_DEAR times the metal of the cheapest plant on the menu that builds armed ground units reaching the
+-- enemy is left out, and from PLANT_BY on a builder that offers such a plant draws only plants. One mod's
+-- commander can build a second-tier plant, two to four times a first one's metal and ten times its energy,
+-- and the seat drew it first or drew no plant at all while the computer players' first wave came at minute
+-- four. PLANT_DEAR stays above the spread of a game's first-tier plants. 0 turns each off.
+opening.PLANT_DEAR = 1.8
+opening.PLANT_BY = 2700
+-- R43 round 24 (decision 96): no twin plant on an empty store. While the seat's metal store is under
+-- PLANT_TWIN_BANK full, no builder starts a plant of a type the seat has already started: the plants it has
+-- cannot spend more than comes in. One mod's builders drew four light plants on seven metal a second.
+-- 0 turns it off (round 23's play).
+opening.PLANT_TWIN_BANK = 0.5
+-- R43 round 26 (decision 98): builders that build the economy. The builder floor counts and lifts only mobile
+-- builders whose menu offers an extractor, a plant or a power plant, and a builder whose menu offers none of them
+-- (one mod's field engineers: turrets, walls, sensors and mines) is left out of a plant's draw while the seat has
+-- NARROW_MOST of them. That mod's first plant drew four field engineers, which met the floor and walled the base
+-- while the seat sat on two extractors to minute nine; another seat drew 39 of them. false and 0 play as round
+-- 25 did.
+opening.ECONOMY_BUILDERS_ON = true
+opening.NARROW_MOST = 2
+-- R43 round 26 (decision 98): plants for the income. While what the seat's plants can spend (each plant's worker
+-- time times the metal per build time of the mobile units it makes) is under PLANT_SPEND of the metal income and
+-- the metal store is at least PLANT_SPEND_BANK full, a builder's plants gain PLANT_SPEND_LIFT in its draw. One
+-- mod's plants spend four to nine metal a second each, and the seat sat on a full store for twenty minutes with
+-- four plants and 70 metal a second coming in. 0 turns it off (round 25's play).
+opening.PLANT_SPEND = 0.5
+opening.PLANT_SPEND_BANK = 0.5
+opening.PLANT_SPEND_LIFT = math.log(6)
+-- R43 round 26 (decision 98): a dear plant waits for the income. Past the first plant, a plant that costs
+-- PLANT_DEAR times the cheapest ground plant on the menu (round 23's dear plant) is left out while its metal is
+-- more than PLANT_PACE seconds of metal income or its energy more than PLANT_PACE seconds of energy income. One
+-- mod's seat started a second-tier plant, ten times a first one's energy, at minute two on 18 energy a second.
+-- 0 turns it off.
+opening.PLANT_PACE = 90
+-- R43 round 26 (decision 98): an aircraft plant first where no ground plant reaches or fits. Where no plant on the
+-- menu builds armed ground units that reach the enemy, round 23's first-plant rules read the plants that build
+-- armed fliers instead, and where every first ground plant has lately found no site, PLANT_BY's rule keeps an
+-- aircraft plant in the draw. One mod's ground plant is nine cells square and level, and its commander built
+-- extractors for twelve minutes and never a plant. false plays as round 25 did.
+opening.AIR_FIRST_ON = true
+opening.counts = {plant = 0, army = 0, metal = 0, home = 0, afford = 0, tempo = 0, floor = 0, dear = 0, late = 0,
+    twin = 0, narrow = 0, spend = 0, pace = 0}
 
 -- The tempo (R25). A deficit moves its kind's mass as the strategy split
 -- moves a category's (plan.lua SPLIT_WEIGHT): each option of the kind gains
@@ -144,6 +200,9 @@ local spots_tick = -1
 local spots_free = 0
 local army_tick = -1
 local army_live = 0
+local builders_tick = -1
+local builders_live = 0
+local narrow_live = 0
 -- The tempo's caches: each type's kind before the tech step, each type's
 -- depth (read once the players' menus are), and the deficits of one tick.
 local tempo_fixed = {}
@@ -268,6 +327,21 @@ end
 -- A scout or a transport: a unit that moves, is unarmed and builds nothing.
 local function unarmed_mobile(info)
     return info ~= nil and info.mobile and info.dps <= 0 and not info.is_builder and not info.is_commander
+end
+
+-- A plant whose menu holds an armed flier (round 26).
+local function air_plant(type_index)
+    local info = facts.info[type_index]
+    if not facts.is_plant(info) then
+        return false
+    end
+    for _, option in ipairs(info.menu or {}) do
+        local unit = facts.info[option]
+        if fighting(unit) and (unit.values.canfly or 0) ~= 0 then
+            return true
+        end
+    end
+    return false
 end
 
 local function plant(info)
@@ -734,6 +808,104 @@ end
 
 -- The draw's scores with every rule the options turn on applied (a new
 -- list), or the same list.
+-- A mobile builder whose menu offers an extractor, a plant or a power plant (round 26), kept once the menus are.
+local economy_cache = {}
+
+local function economy_builder(type_index)
+    local cached = economy_cache[type_index]
+    if cached ~= nil then
+        return cached
+    end
+    local info = facts.info[type_index]
+    local found = false
+    for _, option in ipairs(info ~= nil and info.menu or {}) do
+        local made = facts.info[option]
+        if made ~= nil and (made.extractor or made.generator or plant(made)) then
+            found = true
+            break
+        end
+    end
+    if facts.menus_ready then
+        economy_cache[type_index] = found
+    end
+    return found
+end
+
+-- A mobile builder besides the commanders that the builder floor counts: under ECONOMY_BUILDERS_ON, one that
+-- builds the economy.
+local function floor_builder(type_index)
+    local info = facts.info[type_index]
+    return info ~= nil and info.mobile and info.is_builder and not info.is_commander
+        and (not opening.ECONOMY_BUILDERS_ON or economy_builder(type_index))
+end
+
+-- A narrow builder: a mobile builder whose menu offers something, none of it the economy.
+local function narrow_builder(type_index)
+    local info = facts.info[type_index]
+    return info ~= nil and info.mobile and info.is_builder and not info.is_commander and #(info.menu or {}) > 0
+        and not economy_builder(type_index)
+end
+
+-- The seat's floor builders (and its narrow builders, in narrow_live), finished or not, counted once a tick.
+local function live_builders(me)
+    local tick = me.tick or 0
+    if builders_tick == tick then
+        return builders_live
+    end
+    builders_tick = tick
+    local count, narrow = 0, 0
+    local list = me:units()
+    for index = 1, #list do
+        local type_index = list[index].type_index or 0
+        if floor_builder(type_index) then
+            count = count + 1
+        elseif narrow_builder(type_index) then
+            narrow = narrow + 1
+        end
+    end
+    builders_live = count
+    narrow_live = narrow
+    return count
+end
+
+-- What a plant type spends a second at most: its worker time times the mean metal per build time of the
+-- mobile units on its menu (round 26), kept once the menus are.
+local spend_cache = {}
+
+local function plant_spend(type_index)
+    local cached = spend_cache[type_index]
+    if cached ~= nil then
+        return cached
+    end
+    local info = facts.info[type_index]
+    local total, made_count = 0, 0
+    for _, option in ipairs(info ~= nil and info.menu or {}) do
+        local made = facts.info[option]
+        if made ~= nil and made.mobile and (made.values.build_time or 0) > 0 then
+            total = total + math.max(0, made.cost_m or 0) / made.values.build_time
+            made_count = made_count + 1
+        end
+    end
+    local found = made_count > 0 and math.max(0, info.values.worker_time or 0) * total / made_count or 0
+    if facts.menus_ready then
+        spend_cache[type_index] = found
+    end
+    return found
+end
+
+-- What the seat's plants, finished or not, spend a second at most.
+local function plants_spend(me)
+    local total = 0
+    local list = me:units()
+    for index = 1, #list do
+        local type_index = list[index].type_index or 0
+        if plant(facts.info[type_index]) then
+            total = total + plant_spend(type_index)
+        end
+    end
+    return total
+end
+
 function opening.steer(decision, scores, me)
     if not opening.active or decision == nil or scores == nil then
         return scores
@@ -807,6 +979,53 @@ function opening.steer(decision, scores, me)
             opening.counts.tempo = opening.counts.tempo + 1
         end
     end
+    -- The builder floor, before the rules below may leave builders out: below BUILDER_FLOOR only builders,
+    -- below the growing floor builders lifted.
+    if opening.BUILDER_FLOOR > 0 and opening.rank >= RANK.plant and plant(facts.info[decision.builder_type or 0]) then
+        local builders = live_builders(me)
+        local growing = math.min(opening.BUILDER_MOST,
+            opening.BUILDER_FLOOR + (me.tick or 0) // math.max(1, opening.BUILDER_EVERY))
+        if builders < opening.BUILDER_FLOOR or (opening.BUILDER_LIFT > 0 and builders < growing) then
+            local left_out, offers = {}, false
+            for at = 1, count do
+                if floor_builder(options[at]) then
+                    offers = true
+                else
+                    left_out[at] = true
+                end
+            end
+            if offers and builders < opening.BUILDER_FLOOR then
+                apply("floor", left_out, nil)
+            elseif offers then
+                local from = current()
+                local next_scores = {}
+                for at = 1, count do
+                    next_scores[at] = from[at]
+                    if not left_out[at] and from[at] > -math.huge then
+                        next_scores[at] = from[at] + opening.BUILDER_LIFT
+                    end
+                end
+                out = next_scores
+                opening.counts.floor = opening.counts.floor + 1
+            end
+        end
+    end
+    -- R43 round 26: no more narrow builders past NARROW_MOST.
+    if opening.NARROW_MOST > 0 and opening.rank >= RANK.plant and plant(facts.info[decision.builder_type or 0]) then
+        live_builders(me)
+        if narrow_live >= opening.NARROW_MOST then
+            local left_out, any = {}, false
+            for at = 1, count do
+                if narrow_builder(options[at]) then
+                    left_out[at] = true
+                    any = true
+                end
+            end
+            if any then
+                apply("narrow", left_out, nil)
+            end
+        end
+    end
     local plants, fighters = 0, 0
     if opening.rank >= RANK.plant then
         plants, fighters = started_counts()
@@ -816,11 +1035,24 @@ function opening.steer(decision, scores, me)
     if opening.rank >= RANK.plant and plants == 0 and answer ~= nil and answer.known == 1 then
         local reach = answer.reach or {}
         if (reach.land or 0) == 1 or (reach.steep or 0) == 1 then
+            -- R43 round 26: a ground plant that lately found no site, or a dear one, offers nothing (AIR_FIRST_ON).
+            local unplaced, cheapest = nil, nil
+            if opening.AIR_FIRST_ON then
+                unplaced = decision.builder ~= nil and require("choice").unplaced_of(decision.builder, me.tick or 0) or nil
+                for at = 1, count do
+                    local info = facts.info[options[at]]
+                    if plant(info) and ground_plant(options[at]) then
+                        cheapest = math.min(cheapest or math.huge, info.cost_m or 0)
+                    end
+                end
+            end
             local left_out, offers = {}, false
             for at = 1, count do
                 local info = facts.info[options[at]]
                 if plant(info) then
-                    if ground_plant(options[at]) then
+                    if ground_plant(options[at]) and (unplaced == nil or unplaced[options[at]] == nil)
+                        and (cheapest == nil or opening.PLANT_DEAR <= 0
+                            or (info.cost_m or 0) < opening.PLANT_DEAR * cheapest) then
                         offers = true
                     else
                         left_out[at] = true
@@ -829,6 +1061,142 @@ function opening.steer(decision, scores, me)
             end
             if offers then
                 apply("plant", left_out, nil)
+            end
+        end
+    end
+    -- R43 round 23: no dear first plant, and a plant by PLANT_BY.
+    if opening.rank >= RANK.plant and plants == 0 then
+        local first_plant = ground_plant
+        local cheapest = nil
+        for at = 1, count do
+            local info = facts.info[options[at]]
+            if plant(info) and ground_plant(options[at]) then
+                local metal = info.cost_m or 0
+                cheapest = cheapest == nil and metal or math.min(cheapest, metal)
+            end
+        end
+        -- R43 round 26: where no ground plant reaches, an aircraft plant.
+        if cheapest == nil and opening.AIR_FIRST_ON then
+            first_plant = air_plant
+            for at = 1, count do
+                local info = facts.info[options[at]]
+                if air_plant(options[at]) then
+                    cheapest = math.min(cheapest or math.huge, info.cost_m or 0)
+                end
+            end
+        end
+        if cheapest ~= nil then
+            if opening.PLANT_DEAR > 0 then
+                local left_out = {}
+                for at = 1, count do
+                    local info = facts.info[options[at]]
+                    if plant(info) and (info.cost_m or 0) >= opening.PLANT_DEAR * cheapest then
+                        left_out[at] = true
+                    end
+                end
+                apply("dear", left_out, nil)
+            end
+            -- Only while a plant on the menu has found a site for this builder lately, or not been tried:
+            -- where no plant fits near the builder, the rule would leave it nothing for the rest of the game.
+            if opening.PLANT_BY > 0 and (me.tick or 0) >= opening.PLANT_BY then
+                local unplaced = decision.builder ~= nil and require("choice").unplaced_of(decision.builder, me.tick or 0)
+                    or nil
+                local left_out, placeable = {}, false
+                for at = 1, count do
+                    local info = facts.info[options[at]]
+                    if not plant(info) then
+                        left_out[at] = true
+                    elseif first_plant(options[at]) and (info.cost_m or 0) < opening.PLANT_DEAR * cheapest
+                        and (unplaced == nil or unplaced[options[at]] == nil) then
+                        -- Only a first ground plant counts: a shipyard on a land map or a dear plant never fits
+                        -- the rule, and counting one kept the rule on with nothing it could place.
+                        placeable = true
+                    end
+                end
+                -- R43 round 26: where no first ground plant finds a site, an aircraft plant.
+                if not placeable and opening.AIR_FIRST_ON and first_plant == ground_plant then
+                    for at = 1, count do
+                        local info = facts.info[options[at]]
+                        if air_plant(options[at]) and (info.cost_m or 0) < opening.PLANT_DEAR * cheapest
+                            and (unplaced == nil or unplaced[options[at]] == nil) then
+                            placeable = true
+                        end
+                    end
+                end
+                if placeable then
+                    apply("late", left_out, nil)
+                end
+            end
+        end
+    end
+    -- R43 round 26: past the first plant, a dear plant waits for the income.
+    if opening.PLANT_PACE > 0 and opening.PLANT_DEAR > 0 and opening.rank >= RANK.plant and plants > 0 then
+        local cheapest = nil
+        for at = 1, count do
+            local info = facts.info[options[at]]
+            if plant(info) and ground_plant(options[at]) then
+                cheapest = math.min(cheapest or math.huge, info.cost_m or 0)
+            end
+        end
+        if cheapest ~= nil then
+            local money = econ.real(me)
+            local metal_limit = opening.PLANT_PACE * math.max(0, money.m_income)
+            local energy_limit = opening.PLANT_PACE * math.max(0, money.e_income)
+            local left_out = {}
+            for at = 1, count do
+                local info = facts.info[options[at]]
+                if plant(info) and (info.cost_m or 0) >= opening.PLANT_DEAR * cheapest
+                    and ((info.cost_m or 0) > metal_limit or (info.cost_e or 0) > energy_limit) then
+                    left_out[at] = true
+                end
+            end
+            apply("pace", left_out, nil)
+        end
+    end
+    -- R43 round 24: no twin plant while the metal store is low.
+    if opening.PLANT_TWIN_BANK > 0 and opening.rank >= RANK.plant and plants > 0 then
+        local money = econ.real(me)
+        if money.m_store > 0 and money.m_bank < opening.PLANT_TWIN_BANK * money.m_store then
+            local left_out = {}
+            for at = 1, count do
+                if plant(facts.info[options[at]]) and (econ.started[options[at]] or 0) > 0 then
+                    left_out[at] = true
+                end
+            end
+            apply("twin", left_out, nil)
+        end
+    end
+    -- R43 round 26: plants for the income.
+    if opening.PLANT_SPEND > 0 and opening.rank >= RANK.plant and plants > 0 then
+        local offers = false
+        for at = 1, count do
+            if plant_spend(options[at]) > 0 and current()[at] > -math.huge then
+                offers = true
+                break
+            end
+        end
+        if offers then
+            local money = econ.real(me)
+            if money.m_store > 0 and money.m_bank >= opening.PLANT_SPEND_BANK * money.m_store
+                and plants_spend(me) < opening.PLANT_SPEND * money.m_income then
+                -- The plant that spends most gains the full lift, another by its share of that.
+                local from = current()
+                local best = 0
+                for at = 1, count do
+                    if from[at] > -math.huge then
+                        best = math.max(best, plant_spend(options[at]))
+                    end
+                end
+                local next_scores = {}
+                for at = 1, count do
+                    next_scores[at] = from[at]
+                    local spend = plant_spend(options[at])
+                    if from[at] > -math.huge and spend > 0 then
+                        next_scores[at] = from[at] + opening.PLANT_SPEND_LIFT + math.log(spend / best)
+                    end
+                end
+                out = next_scores
+                opening.counts.spend = opening.counts.spend + 1
             end
         end
     end
@@ -936,9 +1304,11 @@ end
 -- table).
 function opening.status()
     local counts = opening.counts
-    local text = string.format("opening %s afford %s moved plant %d army %d metal %d afford %d refused home %d",
+    local text = string.format(
+        "opening %s afford %s moved plant %d army %d metal %d floor %d dear %d late %d twin %d narrow %d spend %d pace %d afford %d refused home %d",
         opening.active and opening.value or "-", opening.afford_minutes > 0 and tostring(opening.afford_minutes) or "off",
-        counts.plant, counts.army, counts.metal, counts.afford, counts.home)
+        counts.plant, counts.army, counts.metal, counts.floor, counts.dear, counts.late, counts.twin, counts.narrow,
+        counts.spend, counts.pace, counts.afford, counts.home)
     if opening.active and opening.rank >= RANK.tempo then
         local found = opening.deficits
         if opening.tempo == nil then

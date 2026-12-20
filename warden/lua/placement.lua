@@ -139,6 +139,12 @@ placement.CHANCE_FLOOR = 0.02
 -- fewer walls than the table keeps for its defences.
 placement.WALL_TURRETS = 3
 placement.WALL_SHARE = 0.2
+-- R43 round 24 (decision 96): the walls' cap. Once the seat has started WALL_CAP times the walls strong players
+-- keep for its defences, and at least WALL_LEAST, walls and fillers (placement.is_filler) are left out of the draw, unless nothing else would be
+-- left. The lift above only ever added walls: in one mod, where a wall costs 20 metal, the production network
+-- drew 106 in fourteen minutes, more metal than its army had. 0 turns it off (round 23's play).
+placement.WALL_CAP = 2
+placement.WALL_LEAST = 4
 -- The lane's corridor (siterows.py `corridor`, the same numbers): past
 -- BASE_EXEMPT world units along the lane from the seat's start and up to
 -- CLEAR_SPAN of its length, the whole open width of a choke (at most
@@ -214,7 +220,7 @@ placement.RECLAIM_LANE_SCALE = 512
 placement.TRACE = false
 
 placement.counts = {share = 0, walls = 0, limit = 0, output = 0, sites = 0, sited = 0, fallback = 0, refused = 0, hold = 0,
-    cleared = 0, capped = 0, vetoed = 0, sensors = 0, reclaimed = 0, dense = 0, stopped = 0}
+    cleared = 0, capped = 0, vetoed = 0, sensors = 0, reclaimed = 0, dense = 0, stopped = 0, wall_cap = 0}
 placement.level = nil
 
 local table_cache = nil
@@ -307,7 +313,7 @@ function placement.setup(options, network)
     placement.active = network == true and placement.rank >= RANK.share
     placement.disabled = false
     placement.counts = {share = 0, walls = 0, limit = 0, output = 0, sites = 0, sited = 0, fallback = 0, refused = 0, hold = 0,
-        cleared = 0, capped = 0, vetoed = 0, sensors = 0, reclaimed = 0, dense = 0, stopped = 0}
+        cleared = 0, capped = 0, vetoed = 0, sensors = 0, reclaimed = 0, dense = 0, stopped = 0, wall_cap = 0}
     placement.level = nil
     placement.resting = {}
     placement.reclaimers = {}
@@ -772,6 +778,33 @@ function placement.target_walls(model, minute, defences_started)
 end
 
 -- Builds started by type (econ.lua), summed over the types of a kind.
+-- A filler for the walls' cap: a wall, or a structure that only adds to what stands, with no role but "other",
+-- as cheap as a wall may be. One mod's walls hold ten times their metal in health where 3.1c's hold hundreds,
+-- so they read as such structures, not as walls.
+function placement.is_filler(type_index)
+    local kind = placement.kind_of(type_index)
+    if kind == "wall" then
+        return true
+    end
+    if kind ~= "static" or enemy.role_of(type_index) ~= "other" then
+        return false
+    end
+    local limits = wall_limits()
+    local info = facts.info[type_index]
+    return limits ~= nil and info ~= nil and info.cost_m <= limits.metal
+end
+
+local function started_fillers()
+    local econ = require("econ")
+    local total = 0
+    for type_index, count in pairs(econ.started) do
+        if count > 0 and placement.is_filler(type_index) then
+            total = total + count
+        end
+    end
+    return total
+end
+
 local function started_of(kind)
     local econ = require("econ")
     local total = 0
@@ -982,11 +1015,36 @@ local function steer_scores(decision, scores, me)
             end
         end
         -- Walls: a share of the draw while the seat has fewer than strong
-        -- players keep for its defences.
+        -- players keep for its defences, and none past the walls' cap.
         if placement.sites_on() then
             local turrets = started_of("defence")
+            local wanted = 0
             if turrets >= placement.WALL_TURRETS then
-                local wanted = placement.target_walls(model, minute, turrets)
+                wanted = placement.target_walls(model, minute, turrets)
+            end
+            if placement.WALL_CAP > 0
+                and started_fillers() >= math.max(placement.WALL_LEAST, placement.WALL_CAP * wanted) then
+                local from = out or scores
+                local capped, kept = {}, false
+                for at = 1, count do
+                    if from[at] > -math.huge then
+                        if placement.is_filler(options[at]) then
+                            capped[at] = true
+                        else
+                            kept = true
+                        end
+                    end
+                end
+                if kept and next(capped) ~= nil then
+                    local next_scores = {}
+                    for at = 1, count do
+                        next_scores[at] = capped[at] and -math.huge or from[at]
+                    end
+                    out = next_scores
+                    placement.counts.wall_cap = placement.counts.wall_cap + 1
+                end
+            end
+            if turrets >= placement.WALL_TURRETS then
                 if started_of("wall") < wanted then
                     local lifted = out or scores
                     local offset = lift_kind(options, lifted, "wall", placement.WALL_SHARE)
@@ -1951,9 +2009,9 @@ function placement.status()
     local c = placement.counts
     local level = placement.level
     local text = string.format("placement %s%s share %d walls %d limit %d output %d sited %d/%d refused %d hold %d cleared %d"
-        .. " dense %d stopped %d capped %d vetoed %d sensors %d reclaimed %d", placement.value,
+        .. " dense %d stopped %d capped %d vetoed %d sensors %d reclaimed %d wall cap %d", placement.value,
         placement.disabled and "(off)" or "", c.share, c.walls, c.limit, c.output or 0, c.sited, c.sited + c.fallback, c.refused,
-        c.hold, c.cleared, c.dense, c.stopped, c.capped, c.vetoed, c.sensors, c.reclaimed)
+        c.hold, c.cleared, c.dense, c.stopped, c.capped, c.vetoed, c.sensors, c.reclaimed, c.wall_cap)
     if level ~= nil then
         text = text .. string.format(" now %.2f/%.2f", level.share, level.target)
         if level.count ~= nil then

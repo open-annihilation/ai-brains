@@ -267,6 +267,11 @@ local function left_out(builder, tick)
     return out
 end
 
+-- The options that found no site for `builder` within UNPLACED_TICKS (type index -> tick), or nil.
+function choice.unplaced_of(builder, tick)
+    return left_out(builder, tick)
+end
+
 local function backed_off(builder, tick)
     local held_off = backoff[builder.id]
     return held_off ~= nil and tick < held_off.until_tick
@@ -448,6 +453,8 @@ function choice.pick(seat, builder)
         -- R30's reach table and the share of ground, air and sea strong
         -- players keep, when the option `reach` turns them on (reach.lua).
         scores = reach.steer(decision, scores, seat.me, left_out(builder, tick))
+        -- R43 round 27: aircraft while a commander or a high-yield building is there to strike (reach.lua).
+        scores = reach.raid_steer(decision, scores, seat.me)
         -- R38's draw rule: no transport without a job for it, and no other
         -- unarmed mover nothing uses (transport.lua).
         scores = transport.steer(decision, scores, seat.me)

@@ -38,7 +38,16 @@ base game:
 - upgrades, and better extractors and structures in place of weaker ones as
   the game grows;
 - late in a game, nuclear launchers and anti-nukes: it stocks their missiles
-  and aims each launcher where the blast costs the enemy the most metal.
+  and aims each launcher where the blast costs the enemy the most metal;
+- an economy kept in step with its spending: power when energy runs short,
+  more plants while its plants cannot spend its income, a second-tier plant
+  or an energy-hungry unit only once the income can pay for it, and builders
+  counted only when they can start the economy;
+- aircraft that look over the enemy's start and strike its commander, or a
+  building that yields far more than anything a player can build;
+- the commander duel: early in a game, where its commander wins a stand-up
+  fight with the enemy's and can walk there in a few minutes, it goes and
+  fights it.
 
 ## Levels
 
@@ -48,11 +57,15 @@ base game:
 | Medium | Hard without the nukes and anti-nukes, the hunt for the commander and the kiting. It goes all in later, and picks its builds a little more loosely. |
 | Easy | Medium without focus fire, massed waves, radar tracking, the safe commander, replacing structures and upgrades. It never goes all in, thinks about its army half as often and picks its builds loosely. |
 
-In test matches at a 1,500 unit limit, in the base game and in a mod that
-plays at the base game's income, Hard won about two games in three against the
-built-in Hard computer player, Medium about half its games against the built-in
-Medium, and Easy about one in four against the built-in Easy. A mod whose own
-Hard computer player earns four times the income still beats it.
+In test matches of version 1.1 at a 1,500 unit limit, Hard won about seven
+games in ten against the built-in Hard computer player in the base game and in
+a mod that plays at the base game's income (1.0: about half and three in
+five). Against a mod whose computer players build boosted buildings only they
+can, it won about two games in five against that mod's Easy computer player and
+one in five against its Medium (1.0: almost none). In 1.0's tests, Medium won
+about half its games against the built-in Medium and Easy about one in four
+against the built-in Easy. A mod whose own Hard computer player earns four
+times the income still beats it.
 
 ## Using it
 
@@ -80,5 +93,15 @@ oa-tool brain check warden.oabrain --game-dir /path/to/totala --level learned
 - `lua/*table.lua`: tables fitted to the same recorded games, such as where
   strong players keep their commander and how dear their armies and fleets
   are at each minute.
+
+## Versions
+
+- **1.1**: plays mods that mark their players' units with a side of their
+  own and give their computer players boosted buildings: factories that carry
+  a weapon now build, builders with an empty players' menu use their
+  computer-player list without its computer-only types, and it never builds a
+  type only computer players can. Adds the economy rules, the aircraft raids
+  and the commander duel above.
+- **1.0**: the first release, with Open Annihilation 0.9.8.
 
 Licensed under the GNU GPL v3; see `LICENSE`.

@@ -254,6 +254,10 @@ function construction.run(seat, squad)
                     unit:stop()
                     busy = false
                 end
+                -- R43 round 29: a commander in the duel builds nothing (tactics.lua).
+                if front.is_commander(unit) and tactics.dueling(tick) then
+                    held_back = true
+                end
                 if not held_back and busy ~= true then
                     local pick = choice.pick(seat, unit)
                     -- A network pick that finds no site is drawn again from the

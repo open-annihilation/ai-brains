@@ -331,6 +331,50 @@ end
 matchup.table_exchange = table_exchange
 matchup.dps_against = dps_against
 matchup.manual_reach = manual_reach
+
+-- R43 round 29: type `a`'s damage a second against type `b` from every weapon that reaches `distance` world
+-- units, manual fire included (paralyzers, stockpiled and air-only weapons left out), in dps_against's units.
+function matchup.duel_dps(a, b, distance)
+    local record = units[a]
+    local target = facts.info[b]
+    if record == nil or target == nil then
+        return 0
+    end
+    local flies = (target.values.canfly or 0) ~= 0
+    local total = 0
+    for _, slot in ipairs({"weapon1", "weapon2", "weapon3"}) do
+        local weapon = weapon_of(record, slot)
+        if weapon ~= nil and not truthy(field(weapon, "paralyzer")) and not truthy(field(weapon, "stockpile"))
+            and not (truthy(field(weapon, "toairweapon")) and not flies) then
+            local range = whole(field(weapon, "range") or 0)
+            if range >= distance and range < UNSET_RANGE then
+                local damage = whole(weapon:damage(b))
+                local burst = whole(field(weapon, "burst") or 0)
+                local reload = whole(field(weapon, "reloadtime") or 0)
+                total = total + damage * (burst > 0 and burst or 1) * 30 / (reload > 0 and reload or 1)
+            end
+        end
+    end
+    return total
+end
+
+-- R43 round 29: the damage one volley of type `a`'s manual-fire weapons does to type `b` (each such weapon's
+-- damage against `b` times its burst; a paralyzer does none), or 0.
+function matchup.manual_volley(a, b)
+    local record = units[a]
+    if record == nil then
+        return 0
+    end
+    local total = 0
+    for _, slot in ipairs({"weapon1", "weapon2", "weapon3"}) do
+        local weapon = weapon_of(record, slot)
+        if weapon ~= nil and truthy(field(weapon, "commandfire")) and not truthy(field(weapon, "paralyzer")) then
+            local burst = whole(field(weapon, "burst") or 0)
+            total = total + whole(weapon:damage(b)) * (burst > 0 and burst or 1)
+        end
+    end
+    return total
+end
 matchup.code_of = code_of
 matchup.log_of_code = log_of_code
 matchup.numbers_of = numbers_of

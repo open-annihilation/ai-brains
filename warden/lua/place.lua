@@ -16,6 +16,13 @@ local place = {}
 local radius_step = 0xa0
 local attempts = 30
 local mex_slack = 0xa0
+-- R43 round 26 (decision 98): a wider search before the fallback. The search's radius is the seat's, and every
+-- site kept sets it back to nothing, so a building with a large footprint was searched for within 160 to 320
+-- world units of the base while extractors and power plants went down around it. One mod's commander, its
+-- plants nine cells square, found no site for twelve minutes on a map with a thousand flat ones near its start.
+-- A grid search that finds nothing tries again at each of WIDEN_STEPS doublings of the radius, up to the map's
+-- width, before the fallback. 0 plays as round 25 did.
+place.WIDEN_STEPS = 3
 
 local function u32(value)
     return value & 0xFFFFFFFF
@@ -469,6 +476,14 @@ function place.build(seat, builder_position, type_id)
         cell = place.on_metal(seat, type_id, row, center, i32(u32(radius) << 2))
     else
         cell = place.on_grid(seat, type_id, row, center, radius)
+        local wider = radius
+        for _ = 1, place.WIDEN_STEPS do
+            if cell ~= nil or wider >= widest then
+                break
+            end
+            wider = math.min(widest, wider * 2)
+            cell = place.on_grid(seat, type_id, row, center, wider)
+        end
     end
     if cell == nil then
         -- Classic's search assumes it may build anywhere; this seat may

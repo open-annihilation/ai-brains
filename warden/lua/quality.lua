@@ -18,6 +18,13 @@ local quality = {}
 
 quality.WEIGHT = 0.5
 quality.CAP = 1.5
+-- R43 round 24 (decision 96): the goal is at least the enemy's. Once the seat remembers ENEMY_LEAST armed
+-- mobile enemies, the goal is the larger of the table's and their metal-weighted mean z of metal and of reach.
+-- Strong players' first minutes are cheap raiders, and the table follows them, so against one mod's computer
+-- players, who field 200 to 350 metal units by minute eight, the seat drew 20 metal infantry and scouts.
+-- false plays as round 23 did.
+quality.ENEMY_ON = true
+quality.ENEMY_LEAST = 4
 quality.on = false
 quality.steered = 0
 
@@ -131,6 +138,25 @@ local function target(minute)
     return at(model.z_metal), at(model.z_reach)
 end
 
+-- The metal-weighted mean z of metal and of reach of the armed mobile enemies the seat remembers, or nil when
+-- it remembers fewer than ENEMY_LEAST.
+local function enemy_goal()
+    local remembered = require("sight").sorted()
+    local metal, sum_m, sum_r, count = 0, 0, 0, 0
+    for _, enemy in ipairs(remembered or {}) do
+        local z = scales[enemy.type or 0]
+        local info = facts.info[enemy.type or 0]
+        if z ~= nil and info ~= nil and info.cost_m > 0 then
+            metal, sum_m, sum_r = metal + info.cost_m, sum_m + info.cost_m * z[1], sum_r + info.cost_m * z[2]
+            count = count + 1
+        end
+    end
+    if count < quality.ENEMY_LEAST or metal <= 0 then
+        return nil
+    end
+    return sum_m / metal, sum_r / metal
+end
+
 local function finished(unit)
     return unit.finished == true or unit.finished == 1
 end
@@ -156,6 +182,12 @@ function quality.steer(decision, scores, me)
     local goal_m, goal_r = target((me.tick or 0) / 1800)
     if goal_m == nil or goal_r == nil then
         return scores
+    end
+    if quality.ENEMY_ON then
+        local enemy_m, enemy_r = enemy_goal()
+        if enemy_m ~= nil then
+            goal_m, goal_r = math.max(goal_m, enemy_m), math.max(goal_r, enemy_r)
+        end
     end
     local metal, own_m, own_r = 0, 0, 0
     local list = me:units()

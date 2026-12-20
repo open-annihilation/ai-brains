@@ -1740,6 +1740,290 @@ local function air_target(wing, tick)
     return best
 end
 
+-- R43 round 27 (decision 99): the enemy commander first. Whatever `reach` is, a wing of at least
+-- COMMANDER_STRIKE_MIN armed aircraft that hit the ground goes for the remembered enemy commander (seen within
+-- AIR_SEEN) nearest it whose remembered anti-air within DANGER is under AIR_RATIO of the wing's metal: it attacks
+-- it in sight, else moves to where it was seen (round 28; round 27 patrolled). In one mod a commander's death ends the game, and the seat's
+-- few wins there came from bombers that happened on the computer player's commander while it built at home.
+-- 0 turns it off (round 26's play).
+reach.COMMANDER_STRIKE_MIN = 3
+-- R43 round 27 (decision 99): high-yield buildings next. With no commander to strike, the wing strikes the
+-- remembered enemy building that yields at least ECON_STRIKE_MULT times the best of its kind on any players'
+-- menu (yield_ratio), the most yield for its hit points first, where its anti-air is as light.
+-- One mod's computer players draw a third to three quarters of their income from four boosted buildings of 175
+-- to 600 hit points. While such a target or a commander is remembered and the wing is smaller than
+-- COMMANDER_STRIKE_MIN, aircraft that hit the ground gain RAID_LIFT in the draw. 0 turns each off.
+reach.ECON_STRIKE_MULT = 2
+reach.RAID_LIFT = math.log(4)
+-- R43 round 28 (decision 100): look, then raid. With nothing remembered to strike, the wing flies to the nearest
+-- other start it has not looked at for SCOUT_EVERY ticks (a start counts as looked at once the wing comes within
+-- SCOUT_REACH of it), and every approach to a place out of sight is a move, not a patrol: a patrolling wing spent
+-- its bombs on infantry on the way and died to the anti-air it met; a raid that has lost its metal to AIR_RETURN of what set out
+-- goes home and waits RAID_REST ticks or until the wing is as large again. While the wing is smaller than
+-- COMMANDER_STRIKE_MIN, aircraft that hit the ground gain RAID_LIFT in every draw, and once the seat has started a
+-- plant, a builder's plants that make such aircraft gain RAID_LIFT until one is started. Round 27's strikes never
+-- fired: the seat never saw the computer player's base, and seldom had three aircraft. 0 turns each off.
+reach.SCOUT_EVERY = 3600
+reach.SCOUT_REACH = 640
+reach.RAID_REST = 1800
+reach.RAID_PLANT_ON = true
+
+local start_looks = {}
+local raid = {active = false, launched = 0, rest_until = -1, rested_metal = 0}
+
+-- The best of each output among the buildings on any players' menu, kept once the menus are: an extractor's
+-- rate, a building's metal made and its energy made (round 28: round 27 compared every building with an
+-- extractor's estimated output, which no computer player's building reached).
+local menu_best = nil
+
+local function energy_of(info)
+    local values = info.values
+    return (values.energy_make or 0) + math.max(0, -(values.energy_use or 0))
+end
+
+local function best_on_menus()
+    if menu_best ~= nil then
+        return menu_best
+    end
+    if not facts.menus_ready then
+        return nil
+    end
+    local best, seen = {extracts = 0, metal = 0, energy = 0}, {}
+    for index = 1, facts.count do
+        local info = facts.info[index]
+        if info ~= nil and info.is_builder then
+            for _, made in ipairs(info.menu or {}) do
+                local made_info = facts.info[made]
+                if not seen[made] and made_info ~= nil and not made_info.mobile then
+                    seen[made] = true
+                    local values = made_info.values
+                    best.extracts = math.max(best.extracts, values.extracts_metal or 0)
+                    best.metal = math.max(best.metal, values.metal_make or 0)
+                    best.energy = math.max(best.energy, energy_of(made_info))
+                end
+            end
+        end
+    end
+    menu_best = best
+    return best
+end
+
+-- How many times the best on a players' menu a building yields (0 for none): an extractor by its rate, another
+-- building by its metal made (any metal counts where no players' building makes any) or its energy made.
+local function yield_ratio(type_index)
+    local info = facts.info[type_index]
+    if info == nil or info.mobile or info.is_commander or info.is_builder or (info.dps or 0) > 0 then
+        return 0
+    end
+    local best = best_on_menus()
+    if best == nil then
+        return 0
+    end
+    local values = info.values
+    local ratio = 0
+    if (values.extracts_metal or 0) > 0 and best.extracts > 0 then
+        ratio = math.max(ratio, values.extracts_metal / best.extracts)
+    end
+    if (values.metal_make or 0) > 0 then
+        ratio = math.max(ratio, best.metal > 0 and values.metal_make / best.metal or math.huge)
+    end
+    if energy_of(info) > 0 and best.energy > 0 then
+        ratio = math.max(ratio, energy_of(info) / best.energy)
+    end
+    return ratio
+end
+
+-- A building that yields at least ECON_STRIKE_MULT times the best on a players' menu.
+local function high_yield(type_index)
+    return reach.ECON_STRIKE_MULT > 0 and yield_ratio(type_index) >= reach.ECON_STRIKE_MULT
+end
+
+-- The remembered entries seen within AIR_SEEN, and whether a commander or a high-yield building is among them.
+local function remembered_now(tick)
+    local remembered, any = {}, false
+    for _, entry in pairs(sight.memory) do
+        if tick - (entry.tick or 0) <= reach.AIR_SEEN and facts.info[entry.type] ~= nil then
+            remembered[#remembered + 1] = entry
+            if facts.info[entry.type].is_commander or ((entry.build or 1) >= 0.99 and high_yield(entry.type)) then
+                any = true
+            end
+        end
+    end
+    return remembered, any
+end
+
+-- A plant whose menu holds an armed aircraft that hits the ground (round 28).
+local function raid_plant(type_index)
+    local info = facts.info[type_index]
+    if not facts.is_plant(info) then
+        return false
+    end
+    for _, option in ipairs(info.menu or {}) do
+        local unit = facts.info[option]
+        if fighting(unit) and (unit.values.canfly or 0) ~= 0 and weapons_of(option).ground then
+            return true
+        end
+    end
+    return false
+end
+
+-- The draw's lift for aircraft that hit the ground while the wing is small, and for a plant that makes them
+-- until one is started (round 28; round 27 lifted aircraft only while a target was remembered).
+local raid_cache = {tick = -1, wanted = false, plant = false}
+
+function reach.raid_steer(decision, scores, me)
+    if reach.RAID_LIFT <= 0 or reach.COMMANDER_STRIKE_MIN <= 0 or decision == nil or scores == nil then
+        return scores
+    end
+    local tick = me.tick or 0
+    if raid_cache.tick ~= tick then
+        local plants, raid_plants = 0, 0
+        for type_index, count in pairs(econ.started) do
+            if count > 0 and facts.is_plant(facts.info[type_index]) then
+                plants = plants + count
+                if raid_plant(type_index) then
+                    raid_plants = raid_plants + count
+                end
+            end
+        end
+        raid_cache = {tick = tick, wanted = wing_of(me).fighting < reach.COMMANDER_STRIKE_MIN,
+            plant = reach.RAID_PLANT_ON and plants > 0 and raid_plants == 0}
+    end
+    if not raid_cache.wanted then
+        return scores
+    end
+    local out = nil
+    for at = 1, #scores do
+        local option = decision.options[at]
+        local info = facts.info[option]
+        if scores[at] > -math.huge and ((fighting(info) and (info.values.canfly or 0) ~= 0 and weapons_of(option).ground)
+            or (raid_cache.plant and raid_plant(option))) then
+            out = out or {table.unpack(scores)}
+            out[at] = scores[at] + reach.RAID_LIFT
+        end
+    end
+    if out == nil then
+        return scores
+    end
+    reach.counts.raid = (reach.counts.raid or 0) + 1
+    return out
+end
+
+function reach.commander_strike(seat)
+    if reach.COMMANDER_STRIKE_MIN <= 0 then
+        return false
+    end
+    local me = seat.me
+    local tick = me.tick or 0
+    local wing = wing_of(me)
+    -- R43 round 28: a raid that has lost its metal goes home and rests.
+    if raid.active and wing.metal < raid.launched * reach.AIR_RETURN then
+        raid.active = false
+        raid.rest_until = tick + reach.RAID_REST
+        raid.rested_metal = raid.launched
+        reach.counts.raid_returns = (reach.counts.raid_returns or 0) + 1
+    end
+    if wing.fighting == 0 then
+        raid.active = false
+    end
+    if not raid.active and (wing.fighting < reach.COMMANDER_STRIKE_MIN
+        or (tick < raid.rest_until and wing.metal < raid.rested_metal)) then
+        return false
+    end
+    -- A start the wing has come near counts as looked at.
+    local _, others = sight.starts()
+    for at, spot in ipairs(others or {}) do
+        local dx, dz = spot.x - wing.x, spot.z - wing.z
+        if dx * dx + dz * dz <= reach.SCOUT_REACH * reach.SCOUT_REACH then
+            start_looks[at] = tick
+        end
+    end
+    local remembered = remembered_now(tick)
+    local danger2 = reach.DANGER * reach.DANGER
+    local function light(entry)
+        local danger = 0
+        for _, other in ipairs(remembered) do
+            local dx, dz = other.world_x - entry.world_x, other.world_z - entry.world_z
+            local other_info = facts.info[other.type]
+            if dx * dx + dz * dz <= danger2 and other_info.dps > 0 and reach.anti_air(other.type) then
+                danger = danger + math.max(1, other_info.cost_m)
+            end
+        end
+        return danger <= wing.metal * reach.AIR_RATIO
+    end
+    local best, best_d2 = nil, math.huge
+    for _, entry in ipairs(remembered) do
+        if facts.info[entry.type].is_commander and light(entry) then
+            local dx, dz = entry.world_x - wing.x, entry.world_z - wing.z
+            local d2 = dx * dx + dz * dz
+            if d2 < best_d2 then
+                best, best_d2 = entry, d2
+            end
+        end
+    end
+    local why = "commander"
+    if best == nil then
+        local best_value = 0
+        for _, entry in ipairs(remembered) do
+            if (entry.build or 1) >= 0.99 and high_yield(entry.type) and light(entry) then
+                local info = facts.info[entry.type]
+                local value = math.min(yield_ratio(entry.type), 100) / math.max(1, info.values.max_damage or 1)
+                if value > best_value then
+                    best, best_value = entry, value
+                end
+            end
+        end
+        why = "yield"
+    end
+    if best == nil and reach.SCOUT_EVERY > 0 then
+        -- R43 round 28: nothing to strike, so the nearest start not looked at lately.
+        local spot_best, spot_d2 = nil, math.huge
+        for at, spot in ipairs(others or {}) do
+            if tick - (start_looks[at] or -math.huge) >= reach.SCOUT_EVERY then
+                local dx, dz = spot.x - wing.x, spot.z - wing.z
+                local d2 = dx * dx + dz * dz
+                if d2 < spot_d2 then
+                    spot_best, spot_d2 = spot, d2
+                end
+            end
+        end
+        if spot_best ~= nil then
+            if not raid.active then
+                raid.active, raid.launched = true, wing.metal
+            end
+            reach.counts.looks = (reach.counts.looks or 0) + 1
+            order_wing(me, wing, "move", nil, raw_point(spot_best.x, spot_best.z))
+            return true
+        end
+    end
+    if best == nil then
+        if raid.active then
+            raid.active = false
+            local home = squads.home(me)
+            if home ~= nil then
+                order_wing(me, wing, "move", nil, squads.fixed_point(home))
+                return true
+            end
+        end
+        return false
+    end
+    if not raid.active then
+        raid.active, raid.launched = true, wing.metal
+    end
+    reach.counts[why] = (reach.counts[why] or 0) + 1
+    local seen_now = false
+    if best.handle ~= nil then
+        local ok, visible = pcall(me.sees_unit, me, best.handle)
+        seen_now = ok and visible == true
+    end
+    if seen_now then
+        order_wing(me, wing, "attack", best.handle, nil)
+    else
+        order_wing(me, wing, "move", nil, raw_point(best.world_x, best.world_z))
+    end
+    return true
+end
+
 -- The aircraft group's turn: with `use`, a wing with armed aircraft gathers
 -- at home until it is as large as a strong player's sortie at this minute,
 -- then strikes the best remembered place (an enemy in sight is attacked),
@@ -1822,7 +2106,7 @@ function reach.status()
         end
     end
     return string.format(
-        "reach %s %s plants %d units %d held %d aa %d air launches %d strikes %d returns %d probes %d trips %d/%d contact %s gaps %s",
+        "reach %s %s plants %d units %d held %d aa %d air launches %d strikes %d returns %d commander %d yield %d raid %d looks %d raid returns %d probes %d trips %d/%d contact %s gaps %s",
         reach.value,
         learned ~= nil and "table" or "no-table",
         reach.counts.plants,
@@ -1832,6 +2116,11 @@ function reach.status()
         reach.counts.launches,
         reach.counts.strikes,
         reach.counts.returns,
+        reach.counts.commander or 0,
+        reach.counts.yield or 0,
+        reach.counts.raid or 0,
+        reach.counts.looks or 0,
+        reach.counts.raid_returns or 0,
         reach.counts.probes,
         reach.counts.trips or 0,
         reach.counts.yards or 0,

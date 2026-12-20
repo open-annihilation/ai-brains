@@ -1660,8 +1660,200 @@ local function radar_contacts(me)
     return out
 end
 
+-- R43 round 29 (decision 101): the commander duel. From DUEL_FROM to DUEL_UNTIL ticks, a commander that wins a
+-- stand-up fight (favoured: it kills in at most DUEL_EDGE of the time it would take to die, counting the weapons
+-- that reach its duel distance) with the commander of the enemy at the nearest other start (its side's commander
+-- in the mod's side table) stops building and walks to that start. In sight of an enemy commander it is favoured
+-- against, it closes to its duel distance and fires; one it is not favoured against, armed enemies within
+-- DUEL_GUARD of it whose metal is DUEL_DANGER or more, its own health under DUEL_HEALTH of full, or the window's
+-- end send it home to build for the rest of the game. In one mod a
+-- commander's death ends the game and the computer player's army is a few units until minute three: a laptop trial
+-- won three of four games as the side whose commander's gun kills the other's in one shot. DUEL_UNTIL 0 turns it
+-- off (round 28's play).
+tactics.DUEL_FROM = 900
+tactics.DUEL_UNTIL = 14400
+-- R43 round 29: only where the commander can walk to that start within DUEL_ARRIVE ticks (the straight way at
+-- DUEL_PACE world units a tick for each unit of its speed: one mod's commanders made about 0.48 on the ground
+-- the arena's maps gave them), and for that walk and DUEL_FIGHT ticks more. In the arena the commander reached
+-- the enemy at minute six or later on most maps, behind the computer player's first defences.
+tactics.DUEL_ARRIVE = 8100
+tactics.DUEL_PACE = 0.45
+tactics.DUEL_FIGHT = 3600
+tactics.DUEL_GUARD = 640
+tactics.DUEL_DANGER = 400
+tactics.DUEL_HEALTH = 0.6
+-- In sight of the commander it can kill, it fires from DUEL_CLOSE of its weapon's reach (a shot at the edge
+-- struck a building on the way) and fights on down to DUEL_HEALTH_ENGAGED.
+tactics.DUEL_CLOSE = 0.8
+tactics.DUEL_HEALTH_ENGAGED = 0.35
+tactics.DUEL_EDGE = 0.5
+tactics.counts.duel = {walks = 0, chases = 0, shots = 0, aborts = 0, why = "-"}
+local duel = {over = false, foe = nil}
+
+-- The enemy at the nearest other start: its start {x, z} and its side's commander type (the mod's side table
+-- names it; me:players gives each player's side and start), read once; nil where either is unknown.
+local function duel_foe(me, x, z)
+    if duel.foe ~= nil then
+        return duel.foe or nil
+    end
+    duel.foe = false
+    local sides = game ~= nil and game.mod ~= nil and game.mod.sides or nil
+    if type(sides) ~= "table" or type(me.players) ~= "function" then
+        return nil
+    end
+    local best, best_d2 = nil, math.huge
+    for _, row in ipairs(me:players() or {}) do
+        if type(row) == "table" and row.allied == false and row.alive ~= false and row.start_x ~= nil then
+            local sx, sz = facts.number_of(row.start_x), facts.number_of(row.start_z)
+            local d2 = distance2(sx, sz, x, z)
+            if d2 < best_d2 then
+                best, best_d2 = {side = row.side, start_x = sx, start_z = sz}, d2
+            end
+        end
+    end
+    local side = best ~= nil and sides[facts.number_of(best.side or -1) + 1] or nil
+    local name = type(side) == "table" and side.commander or nil
+    if type(name) ~= "string" then
+        return nil
+    end
+    for index = 1, facts.count do
+        local unitname = units[index] ~= nil and units[index].unitname or nil
+        if type(unitname) == "string" and unitname:lower() == name:lower() then
+            duel.foe = {x = best.start_x, z = best.start_z, type = index}
+            return duel.foe
+        end
+    end
+    return nil
+end
+
+-- The distance type `a` duels from: DUEL_CLOSE of its manual-fire weapon's reach, or of its longest reach.
+local function duel_distance(a)
+    local reach = matchup.manual_reach(a)
+    if reach <= 0 then
+        reach = reach_of(a)
+    end
+    return reach * tactics.DUEL_CLOSE
+end
+
+-- Whether type `a` wins a stand-up fight with type `b` from its duel distance: the time it takes to kill `b`
+-- (b's hit points over a's damage a second from the weapons that reach that far) is at most DUEL_EDGE of the
+-- time `b` takes to kill it the same way (round 29e asked for one volley that kills outright: Arm against
+-- Arm, where each kills the other in one shot, went 0 won, 1 drawn, 4 lost).
+local function favoured(a, b)
+    local ours, theirs = facts.info[a], facts.info[b]
+    if ours == nil or theirs == nil then
+        return false
+    end
+    local distance = duel_distance(a)
+    local hit, taken = matchup.duel_dps(a, b, distance), matchup.duel_dps(b, a, distance)
+    if hit <= 0 then
+        return false
+    end
+    if taken <= 0 then
+        return true
+    end
+    local kill = math.max(1, theirs.values.max_damage or 1) / hit
+    local die = math.max(1, ours.values.max_damage or 1) / taken
+    return kill <= tactics.DUEL_EDGE * die
+end
+
+function tactics.dueling(tick)
+    return tactics.DUEL_UNTIL > 0 and not duel.over and (tick or 0) >= tactics.DUEL_FROM
+end
+
+local function duel_end(why)
+    duel.over = true
+    tactics.counts.duel.aborts = tactics.counts.duel.aborts + 1
+    tactics.counts.duel.why = why
+end
+
+-- One duel turn for a commander at (x, z); false when the duel is over.
+local function duel_turn(me, tick, unit, x, z)
+    if tick >= tactics.DUEL_UNTIL or (duel.ends ~= nil and tick >= duel.ends) then
+        duel_end("time")
+        return false
+    end
+    local foe = duel_foe(me, x, z)
+    if foe == nil then
+        duel_end("foe")
+        return false
+    end
+    if not favoured(unit.type_index, foe.type) then
+        duel_end("weapon")
+        return false
+    end
+    if duel.ends == nil then
+        local speed = math.max(0, facts.info[unit.type_index].values.max_velocity or 0) * tactics.DUEL_PACE
+        local walk = speed > 0 and math.sqrt(distance2(foe.x, foe.z, x, z)) / speed or math.huge
+        if walk > tactics.DUEL_ARRIVE then
+            duel_end("far")
+            return false
+        end
+        duel.ends = tick + walk + tactics.DUEL_FIGHT
+    end
+    local share = health_share(unit)
+    local nearby = enemies_near(x, z, 16)
+    local target, danger = nil, 0
+    for _, e in ipairs(nearby) do
+        local info = facts.info[e.type]
+        if info.is_commander then
+            target = target or e
+        elseif e.built and reach_of(e.type) > 0 and distance2(e.x, e.z, x, z) <= tactics.DUEL_GUARD * tactics.DUEL_GUARD then
+            danger = danger + (e.metal or 0)
+        end
+    end
+    if danger >= tactics.DUEL_DANGER then
+        duel_end("danger")
+        return false
+    end
+    local engaged = target ~= nil and favoured(unit.type_index, target.type)
+    if share ~= nil and share < (engaged and tactics.DUEL_HEALTH_ENGAGED or tactics.DUEL_HEALTH) then
+        duel_end("health")
+        return false
+    end
+    if target ~= nil then
+        if not engaged then
+            duel_end("match")
+            return false
+        end
+        local reach = duel_distance(unit.type_index)
+        if reach > 0 and distance2(target.x, target.z, x, z) <= reach * reach then
+            local last = state.dgun_tick[unit.id]
+            if matchup.manual_reach(unit.type_index) > 0 and (last == nil or tick - last >= tactics.DGUN_GAP) then
+                unit:dgun(target.handle, false)
+                state.dgun_tick[unit.id] = tick
+                tactics.counts.duel.shots = tactics.counts.duel.shots + 1
+            else
+                unit:attack(target.handle)
+            end
+        else
+            unit:move(front.point({x = target.x, z = target.z}), false)
+            tactics.counts.duel.chases = tactics.counts.duel.chases + 1
+        end
+        return true
+    end
+    walk_home(unit, foe.x, foe.z, tick)
+    tactics.counts.duel.walks = tactics.counts.duel.walks + 1
+    return true
+end
+
 local function commander_turn(me, tick)
     local list = me:units()
+    if tactics.dueling(tick) then
+        local dueled = false
+        for index = 1, #list do
+            local unit = list[index]
+            if front.is_commander(unit) then
+                local x, z = world_of(unit)
+                if x ~= nil and duel_turn(me, tick, unit, x, z) then
+                    dueled = true
+                end
+            end
+        end
+        if dueled then
+            return
+        end
+    end
     if tactics.rank >= RANK.home then
         commander.set_plants(plants_of(list))
     end
@@ -1820,6 +2012,8 @@ function tactics.status()
     if tactics.rank >= RANK.home then
         text = text .. " " .. commander.status()
     end
+    local d = tactics.counts.duel
+    text = text .. string.format(" duel walks %d chases %d shots %d ended %s", d.walks, d.chases, d.shots, d.why)
     return text
 end
 

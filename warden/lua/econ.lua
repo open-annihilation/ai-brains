@@ -391,6 +391,30 @@ function econ.money(me)
 end
 
 
+-- R43 round 26 (decision 98): the seat's real stores, storage and income as the brain API gives them this
+-- turn, each read from the estimate above where the API gives none. Rounds 22 to 26's economy rules read these:
+-- the estimate drifts from the store by a third or more within ten minutes in one mod.
+function econ.real(me)
+    local money = econ.money(me)
+    local function read(value, fallback)
+        if value == nil then
+            return fallback
+        end
+        return facts.number_of(value)
+    end
+    return {
+        e_bank = read(me.energy, money.e_bank),
+        m_bank = read(me.metal, money.m_bank),
+        e_store = read(me.energy_storage, money.e_store),
+        m_store = read(me.metal_storage, money.m_store),
+        e_income = read(me.energy_produced, money.e_income),
+        m_income = read(me.metal_produced, money.m_income),
+        e_drain = money.e_drain,
+        e_spent = money.e_spent,
+        m_spent = money.m_spent,
+    }
+end
+
 -- The counts the economy-so-far columns read, once a tick at most.
 local tally_tick = -1
 local tally = nil

@@ -16,6 +16,14 @@ local squads = {}
 -- commander's `hold`); nil keeps Classic's.
 squads.move_of = nil
 
+-- R43 round 21 (decision 93): a building that builds joins the structures
+-- squad even when it is armed. Classic's base rule puts an armed building in
+-- squad 5, which no task asks for a build unless the mod turns on its factory
+-- tick, so a factory that carries a weapon of its own (one mod's players'
+-- factories aim their exit with one) never built a unit. The built-in player
+-- in that mod builds unarmed copies, so Classic's rule stays Classic's.
+squads.ARMED_BUILDERS_ON = true
+
 local flag_builder = 0x00000040
 local flag_can_fly = 0x00000800
 local flag_amphibious = 0x00200000
@@ -90,7 +98,7 @@ function squads.sort_squad(unit, type_row, rules)
         return squad_land_army
     end
     if unit.building then
-        if unit.armed then
+        if unit.armed and not (squads.ARMED_BUILDERS_ON and has_bit(flags, flag_builder)) then
             return squad_armed_structures
         end
         return squad_structures

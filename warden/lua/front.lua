@@ -1425,6 +1425,35 @@ local function clamp_to_map(x, z)
     return x, z
 end
 
+-- R43 round 23 (decision 95): a commander that backs away from a threat leans home, as tactics.lua's flee
+-- does since round 9. Straight away from a threat on its home side, step after step, took one mod's
+-- commander 38 steps and 4,500 world units out into the enemy's base, where it died. The way out is away
+-- from the threat plus BACK_HOME_PULL times the way home; when that would walk into the threat, it goes
+-- sideways, on home's side. 0 backs straight away (round 22's play).
+front.BACK_HOME_PULL = 1
+
+local function back_homeward(x, z, ux, uz)
+    if front.BACK_HOME_PULL <= 0 or state.own == nil then
+        return ux, uz
+    end
+    local hx, hz = state.own.x - x, state.own.z - z
+    local hd = math.sqrt(hx * hx + hz * hz)
+    if hd < 1 then
+        return ux, uz
+    end
+    hx, hz = hx / hd, hz / hd
+    local bx, bz = ux + front.BACK_HOME_PULL * hx, uz + front.BACK_HOME_PULL * hz
+    local bd = math.sqrt(bx * bx + bz * bz)
+    if bd < 1e-6 or (bx * ux + bz * uz) / bd < 0 then
+        bx, bz = -uz, ux
+        if bx * hx + bz * hz < 0 then
+            bx, bz = uz, -ux
+        end
+        return bx, bz
+    end
+    return bx / bd, bz / bd
+end
+
 -- Where a commander at (x, z) backs away to from a threat, or returns to
 -- when it stands idle beyond its radius: a place in world units, or nil.
 function front.commander_move(x, z, idle, tick)
@@ -1445,7 +1474,8 @@ function front.commander_move(x, z, idle, tick)
             return nil
         end
         local step = gap + front.COMMANDER_STEP
-        local tx, tz = clamp_to_map(x + dx / d * step, z + dz / d * step)
+        local ux, uz = back_homeward(x, z, dx / d, dz / d)
+        local tx, tz = clamp_to_map(x + ux * step, z + uz * step)
         if front.TRACE and front.counts.backed % 200 == 0 then
             print(string.format("front: commander at %.0f,%.0f backs from type %d at %.0f,%.0f reach %.0f gap %.0f to %.0f,%.0f",
                 x, z, threat.type, threat.world_x, threat.world_z, reach_of(facts.info[threat.type]), gap, tx, tz))

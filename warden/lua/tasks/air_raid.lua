@@ -83,6 +83,10 @@ function air.run(seat, task)
     -- R30's aircraft group, the option `reach` at `use` (reach.lua): a wing
     -- with armed aircraft strikes as strong players' sorties do and gathers
     -- at home between strikes. It draws nothing from the brain's stream.
+    -- R43 round 27: the enemy commander first, whatever `reach` is (reach.lua).
+    if reach.commander_strike(seat) then
+        return
+    end
     if reach.air_run(seat) then
         return
     end

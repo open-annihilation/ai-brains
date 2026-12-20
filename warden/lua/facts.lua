@@ -89,6 +89,10 @@ local DEFAULT_START_RESOURCES = 1000
 facts.count = 0
 facts.info = {}
 facts.menus_ready = false
+-- R43 round 21 (decision 93): a builder with an empty players' menu takes its computer-player list, cut to
+-- the types some players' menu offers (facts.load_menus). `menu_fallbacks` counts the builders that did.
+facts.MENU_FALLBACK_ON = true
+facts.menu_fallbacks = 0
 facts.map = nil
 
 local function number_of(value)
@@ -468,6 +472,43 @@ function facts.load_menus()
                     values.built_by_plant_count = values.built_by_plant_count + 1
                 end
             end
+        end
+    end
+    -- R43 round 21 (decision 93): a builder whose players' menu is empty but whose computer-player list is
+    -- not takes that list as its menu, keeping only the types some builder's players' menu offers, each once.
+    -- A mod can mark its players' units with a side its computer players never take, and up to 0.9.8 the
+    -- engine then found no download page for a builder without GUI pages, so every construction unit showed
+    -- an empty menu. The listed types no players' menu offers are the computer players' own copies, which a
+    -- player never builds, so they stay off.
+    if facts.MENU_FALLBACK_ON then
+        local on_menus = {}
+        for index = 1, facts.count do
+            local info = facts.info[index]
+            if info.is_builder then
+                for _, built in ipairs(info.menu) do
+                    on_menus[built] = true
+                end
+            end
+        end
+        for index = 1, facts.count do
+            local info = facts.info[index]
+            if info.is_builder and #info.menu == 0 and #lists[index] > 0 then
+                local menu = {}
+                local seen = {}
+                for _, built in ipairs(lists[index]) do
+                    if on_menus[built] and not seen[built] then
+                        seen[built] = true
+                        menu[#menu + 1] = built
+                    end
+                end
+                if #menu > 0 then
+                    info.menu = menu
+                    facts.menu_fallbacks = facts.menu_fallbacks + 1
+                end
+            end
+        end
+        if facts.menu_fallbacks > 0 then
+            print("facts: " .. facts.menu_fallbacks .. " builders with an empty players' menu use their computer-player list")
         end
     end
     -- Upgrades (R43 round 8, decision 91): a type with no footprint that builds nothing, on the menu of one
