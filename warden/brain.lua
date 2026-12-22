@@ -60,6 +60,7 @@ local strike = require("tasks.strike")
 local structures = require("tasks.structures")
 local transport = require("transport")
 local types = require("types")
+local voice = require("voice")
 local water = require("water")
 local rules = require("rules")
 
@@ -263,6 +264,10 @@ function hooks.start(game, me, saved)
         transport.install(seat, strike)
     end
     plan.setup(me.level, me.options, choice.network_level() and not hooks.replay)
+    -- R43 round 30 (decision 103): the voice speaks for a playing seat only.
+    if not hooks.replay then
+        voice.setup(me)
+    end
     recorder.on = hooks.replay or choice.recording()
     -- The routes the production rows read (rows.lua, `group_routes`).
     hooks.routes = choice.network_level() or recorder.on
@@ -645,6 +650,8 @@ function hooks.onTick(tick)
         if hooks.ready then
             brain.section("transport")
             transport.run(me, tick)
+            brain.section("voice")
+            voice.tick(me, tick)
         end
         if tick % 30 == 13 then
             local refused = refused_now()
@@ -683,6 +690,7 @@ function hooks.onUnitFinished(unit, builder)
     if unit.type_index ~= nil then
         econ.finished_build(hooks.seat.me, unit)
         finish.finished(unit)
+        voice.finished(unit)
     end
     if hooks.replay then
         shadow.finished(unit, builder)
@@ -708,11 +716,20 @@ function hooks.onUnitDestroyed(unit)
             finish.fault(problem)
         end
     end
+    voice.destroyed(hooks.seat.me, unit)
     sight.forget(unit)
     transport.destroyed(unit)
     if hooks.ready then
         econ.destroyed(hooks.seat.me, unit)
     end
+end
+
+function hooks.onPlayerDefeated(player)
+    voice.defeated(hooks.seat.me, player)
+end
+
+function hooks.onChat(from, text, to)
+    voice.heard(hooks.seat.me, from, text, to)
 end
 
 return hooks

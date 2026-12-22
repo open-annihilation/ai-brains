@@ -48,6 +48,21 @@ base game:
 - the commander duel: early in a game, where its commander wins a stand-up
   fight with the enemy's and can walk there in a few minutes, it goes and
   fights it.
+- going for the enemy's commander from the fifth minute when it has seen no
+  army at all, and strike groups that march by legs of a route, so a player
+  who builds and never attacks is still found.
+
+## Its voice
+
+Now and then Warden speaks in chat, as an ancient intelligence made to wage
+war for societies long dead, and it speaks down to you: at the start, at
+first contact, when the battle turns for or against it, when it launches a
+nuke or takes a heavy blow, when a factory of yours falls or a wave breaks,
+in a long quiet, at the hour, and when it wins. It talks to its allies too,
+and answers a few things said to it. It says at most three lines in any ten
+minutes, never the same line twice in a match, and keeps quiet a while after
+another computer player speaks. It speaks at every level, in English. What
+it says never changes how it plays.
 
 ## Levels
 
@@ -96,6 +111,10 @@ oa-tool brain check warden.oabrain --game-dir /path/to/totala --level learned
 
 ## Versions
 
+- **1.2**: its voice; goes for the enemy commander from the fifth minute
+  when it has seen no army, and its strike groups march by legs of a route
+  again, so a player who never attacks is found. Against the built-in Hard
+  computer player it plays as 1.1 does.
 - **1.1**: plays mods that mark their players' units with a side of their
   own and give their computer players boosted buildings: factories that carry
   a weapon now build, builders with an empty players' menu use their

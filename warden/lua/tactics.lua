@@ -1737,8 +1737,8 @@ end
 
 -- Whether type `a` wins a stand-up fight with type `b` from its duel distance: the time it takes to kill `b`
 -- (b's hit points over a's damage a second from the weapons that reach that far) is at most DUEL_EDGE of the
--- time `b` takes to kill it the same way (round 29e asked for one volley that kills outright: Arm against
--- Arm, where each kills the other in one shot, went 0 won, 1 drawn, 4 lost).
+-- time `b` takes to kill it the same way (round 29e asked for one volley that kills outright: a commander
+-- against its own side's, where each kills the other in one shot, went 0 won, 1 drawn, 4 lost).
 local function favoured(a, b)
     local ours, theirs = facts.info[a], facts.info[b]
     if ours == nil or theirs == nil then

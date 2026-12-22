@@ -81,6 +81,14 @@ finish.GO_RATIO = 2
 finish.STAY_RATIO = 1
 finish.LEAD_RATIO = 3
 finish.MIN_UNITS = 6
+-- R43 round 30 (decision 102): an unseen army is weakness, not strength. From PROBE_FROM ticks, a group of
+-- MIN_UNITS or more fighting units goes on the ahead rule when the seat remembers no enemy force at all, seen
+-- enemy or not: it goes for the commander where it was seen, else to the nearest enemy start, and once there
+-- what it sees is the force the rule weighs. Players reported that against a human who builds quietly the seat
+-- built for an hour and never came; in skirmishes against an idle human its strike groups never went (no force
+-- seen is no force), while the built-in player's commander walked over and won by minute ten. 0 turns it off
+-- (round 29's play).
+finish.PROBE_FROM = 9000
 finish.PEAK_WINDOW = 9000
 finish.PEAK_EVERY = 150
 finish.PEAK_PHASE = 77
@@ -120,7 +128,7 @@ finish.active = false
 finish.disabled = false
 
 local function fresh_counts()
-    return {fights = 0, won = 0, goes = 0, alls = 0, rallied = 0, air_turns = 0, air_orders = 0}
+    return {fights = 0, won = 0, goes = 0, alls = 0, rallied = 0, air_turns = 0, air_orders = 0, probes = 0}
 end
 finish.counts = fresh_counts()
 
@@ -472,16 +480,24 @@ function finish.decide(group, squad, enough, launched, tick, starts, tools)
     local own = target.metal
     local force = 0
     if mode == "ahead" then
-        if group.fighting < finish.MIN_UNITS or plan_module().enemy_seen == nil then
+        if group.fighting < finish.MIN_UNITS then
             return nil
         end
         force = math.max(tools.near(target.x, target.z), tools.total(), recent_peak(tick))
-        local ratio = launched and finish.STAY_RATIO or finish.GO_RATIO
-        if force <= 0 or own < ratio * force then
+        local probing = finish.PROBE_FROM > 0 and tick >= finish.PROBE_FROM and force <= 0
+        if plan_module().enemy_seen == nil and not probing then
             return nil
         end
-        if finish.ahead(tick) == nil and own < finish.LEAD_RATIO * force then
-            return nil
+        if probing then
+            finish.counts.probes = finish.counts.probes + 1
+        else
+            local ratio = launched and finish.STAY_RATIO or finish.GO_RATIO
+            if force <= 0 or own < ratio * force then
+                return nil
+            end
+            if finish.ahead(tick) == nil and own < finish.LEAD_RATIO * force then
+                return nil
+            end
         end
         finish.counts.goes = finish.counts.goes + 1
     else
@@ -724,8 +740,8 @@ function finish.status()
         return "finish off"
     end
     local c = finish.counts
-    return string.format("finish %s on fights %d/%d goes %d allin %d/%d air %d/%d", finish.value, c.won, c.fights, c.goes,
-        c.alls, c.rallied, c.air_orders, c.air_turns)
+    return string.format("finish %s on fights %d/%d goes %d probes %d allin %d/%d air %d/%d", finish.value, c.won, c.fights,
+        c.goes, c.probes or 0, c.alls, c.rallied, c.air_orders, c.air_turns)
 end
 
 return finish

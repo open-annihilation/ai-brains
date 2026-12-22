@@ -96,7 +96,11 @@ end
 -- R12), as constants at their defaults (off; README.md, "Options").
 front.LAUNCH_RATIO = 0
 front.JOIN = false
-front.LEAD_LEG = 0
+-- R43 round 30 (decision 102): the leads on, in legs of 768 world units. With them off a group patrolled straight
+-- for the enemy start, and its units' own path search stopped in a dead end: in a skirmish against an idle human
+-- a strike group of 14 to 43 units stood still 900 world units short of the human's commander for six minutes,
+-- under a fresh patrol order every 10 seconds. 0 turns it off (round 29's play).
+front.LEAD_LEG = 768
 -- The option `late_minute` until R24, as a constant at its default (off).
 front.LATE_MINUTE = 0
 -- R30 took the option `unseen_cap`'s slot for `reach`: it only acted with
