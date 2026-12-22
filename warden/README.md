@@ -114,7 +114,9 @@ oa-tool brain check warden.oabrain --game-dir /path/to/totala --level learned
 - **1.2**: its voice; goes for the enemy commander from the fifth minute
   when it has seen no army, and its strike groups march by legs of a route
   again, so a player who never attacks is found. Against the built-in Hard
-  computer player it plays as 1.1 does.
+  computer player it plays as 1.1 does. Its second release lets several Warden
+  seats take turns: each waits behind the computer seats before it and keeps
+  quiet once one has spoken, so they no longer answer the same line at once.
 - **1.1**: plays mods that mark their players' units with a side of their
   own and give their computer players boosted buildings: factories that carry
   a weapon now build, builders with an empty players' menu use their

@@ -16,8 +16,12 @@
 -- nukes, the turn of the game, a win and replies), at most PER_TEN lines in
 -- any ten minutes and PER_HOUR in any hour, never the same line twice in a
 -- match, and not within QUIET ticks of another computer player's line, so
--- several such seats do not speak over each other. A moment it cannot speak
--- for waits up to WAIT ticks for the gap, then lapses.
+-- several such seats do not speak over each other. Seats that meet the same
+-- moment (the start, a human's line, the win) would decide in the same tick,
+-- before either hears the other: each waits STAGGER ticks for every living
+-- computer seat with a lower player number, and by then it has heard the
+-- first line and keeps quiet. A moment it cannot speak for waits up to WAIT
+-- ticks (a reply REPLY_WAIT), then lapses.
 --
 -- It speaks to the enemy in their side's words: the lines for one side when
 -- every living enemy is of that side, the lines for any other side
@@ -62,6 +66,8 @@ voice.NUKED_BUILDINGS = 10
 voice.NUKED_TICKS = 90
 voice.REPLY_EVERY = 3600
 voice.REPLY_SHARE = 2
+voice.REPLY_WAIT = 600
+voice.STAGGER = 90
 -- What says a line (a test puts its own here); brain.say when nil.
 voice.say = nil
 
@@ -231,10 +237,25 @@ local function room(tick, urgent)
     return ten < voice.PER_TEN and hour < voice.PER_HOUR
 end
 
--- Says one of a scenario's lines to `to` now, if the pacing allows; true when it did.
-local function speak(me, scenario, to, tick, list)
+-- How many living computer seats have a lower player number than this one.
+local function rank_of(me)
+    local rank = 0
+    for _, row in ipairs(players(me)) do
+        if type(row) == "table" and row.computer == true and row.alive ~= false and row.player < me.player then
+            rank = rank + 1
+        end
+    end
+    return rank
+end
+
+-- Says one of a scenario's lines to `to` now, if the pacing allows (and, for a moment that came at `since`,
+-- this seat's stagger has passed); true when it did.
+local function speak(me, scenario, to, tick, list, since)
     local urgent = URGENT[scenario] == true
     if not room(tick, urgent) then
+        return false
+    end
+    if since ~= nil and tick - since < 9 * voice.STAGGER and tick - since < rank_of(me) * voice.STAGGER then
         return false
     end
     local options = list or choices(scenario, state.audience)
@@ -255,10 +276,11 @@ local function speak(me, scenario, to, tick, list)
     return true
 end
 
--- A moment: said now, or kept until the pacing allows for WAIT ticks.
-local function moment(me, scenario, to, tick)
-    if not speak(me, scenario, to, tick) then
-        state.pending[#state.pending + 1] = {scenario = scenario, to = to, until_tick = tick + voice.WAIT}
+-- A moment: said now, or kept until the pacing and the stagger allow, for `wait` ticks (WAIT when nil).
+local function moment(me, scenario, to, tick, list, wait)
+    if not speak(me, scenario, to, tick, list, tick) then
+        state.pending[#state.pending + 1] = {scenario = scenario, to = to, list = list, since = tick,
+            until_tick = tick + (wait or voice.WAIT)}
     end
 end
 
@@ -351,7 +373,7 @@ local function tick_turn(me, tick)
     -- Moments kept for the pacing.
     local kept = {}
     for _, wait in ipairs(state.pending) do
-        if tick <= wait.until_tick and not speak(me, wait.scenario, wait.to, tick) then
+        if tick <= wait.until_tick and not speak(me, wait.scenario, wait.to, tick, wait.list, wait.since) then
             kept[#kept + 1] = wait
         end
     end
@@ -580,9 +602,8 @@ function voice.heard(me, from, text, to)
         if row ~= nil and row.allied == true and to == "allies" then
             for _, word in ipairs({"help", "assist", "attack"}) do
                 if holds(said, word) then
-                    if speak(me, "ally_help", from, tick) then
-                        state.last_reply = tick
-                    end
+                    state.last_reply = tick
+                    moment(me, "ally_help", from, tick, nil, voice.REPLY_WAIT)
                     return
                 end
             end
@@ -605,8 +626,9 @@ function voice.heard(me, from, text, to)
                         options[#options + 1] = line
                     end
                 end
-                if #options > 0 and speak(me, "reply", to == "all" and "all" or from, tick, options) then
+                if #options > 0 then
                     state.last_reply = tick
+                    moment(me, "reply", to == "all" and "all" or from, tick, options, voice.REPLY_WAIT)
                 end
                 return
             end
