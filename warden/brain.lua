@@ -45,6 +45,7 @@ local net = require("net")
 local opening = require("opening")
 local plan = require("plan")
 local profile = require("profile")
+local raid = require("raid")
 local rally = require("tasks.rally")
 local recorder = require("recorder")
 local report = require("report")
@@ -683,6 +684,8 @@ function hooks.onUnitCreated(unit, builder)
         choice.started(hooks.seat, unit, builder)
         econ.started_build(me, unit.type_index, unit, builder)
         transport.created(unit)
+        -- R43 round 31 (early raid): a raider a plant starts for the early ground raid (raid.lua).
+        raid.created(unit, builder)
     end
 end
 
@@ -691,6 +694,8 @@ function hooks.onUnitFinished(unit, builder)
         econ.finished_build(hooks.seat.me, unit)
         finish.finished(unit)
         voice.finished(unit)
+        -- R43 round 31 (early raid): a raider joins the early ground raid (raid.lua).
+        raid.finished(unit)
     end
     if hooks.replay then
         shadow.finished(unit, builder)
@@ -709,7 +714,7 @@ function hooks.onUnitUnloaded(unit, carrier)
     end
 end
 
-function hooks.onUnitDestroyed(unit)
+function hooks.onUnitDestroyed(unit, killer)
     if finish.on() then
         local ok, problem = pcall(finish.destroyed, unit, hooks.seat.me.tick or 0)
         if not ok then
@@ -717,6 +722,9 @@ function hooks.onUnitDestroyed(unit)
         end
     end
     voice.destroyed(hooks.seat.me, unit)
+    -- R43 round 31 (early raid): the raid's losses and kills (raid.lua; the killer is given when the seat sees it),
+    -- before the seat forgets the unit.
+    raid.destroyed(unit, killer)
     sight.forget(unit)
     transport.destroyed(unit)
     if hooks.ready then

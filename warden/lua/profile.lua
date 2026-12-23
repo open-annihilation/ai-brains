@@ -314,55 +314,95 @@ local function type_count(seat)
     return #seat.types + 1
 end
 
-local function name_is_unit(seat, name)
-    local listed = seat.types
-    if type(listed) ~= "table" then
-        return false
-    end
-    for index = 1, #listed do
-        local row = listed[index]
-        if type(row) == "table" and equal_nocase(row.unit_name, name) then
-            return true
-        end
-    end
-    return false
+local folded_bytes = {}
+for byte = 65, 90 do
+    folded_bytes[string.char(byte)] = string.char(byte + 32)
 end
 
-local function type_matches(row, name, exact)
-    if type(row) ~= "table" then
-        return false
+-- The text equal_nocase compares: A to Z lowered, anything not a string "".
+local function folded(text)
+    if type(text) ~= "string" then
+        return ""
     end
+    return (string.gsub(text, "[A-Z]", folded_bytes))
+end
+
+-- The seat's types by folded name and by folded category word, each list in
+-- type order, built once for the type list. A line looks its name up here
+-- rather than comparing it with every type's name and every category word:
+-- on a mod of several hundred types with long profiles the comparisons ran
+-- past the start allowance.
+local indexed_types = nil
+local type_index = nil
+
+local function types_by_name(seat)
+    local listed = seat.types
+    if type(listed) ~= "table" then
+        return {names = {}, categories = {}, all = {}}
+    end
+    if indexed_types == listed and type_index.count == #listed then
+        return type_index
+    end
+    local index = {count = #listed, names = {}, categories = {}, all = {}}
+    for at = 1, #listed do
+        local row = listed[at]
+        if type(row) == "table" then
+            index.all[#index.all + 1] = at
+            local name = folded(row.unit_name)
+            local named = index.names[name]
+            if named == nil then
+                named = {}
+                index.names[name] = named
+            end
+            named[#named + 1] = at
+            local categories = row.categories
+            if type(categories) == "string" then
+                for word in string.gmatch(categories, "[^ ]+") do
+                    local key = folded(word)
+                    local carried = index.categories[key]
+                    if carried == nil then
+                        carried = {}
+                        index.categories[key] = carried
+                    end
+                    if carried[#carried] ~= at then
+                        carried[#carried + 1] = at
+                    end
+                end
+            end
+        end
+    end
+    indexed_types = listed
+    type_index = index
+    return index
+end
+
+local no_types = {}
+
+local function name_is_unit(seat, name)
+    return types_by_name(seat).names[folded(name)] ~= nil
+end
+
+-- The types a line names: the unit itself when the name is a unit's,
+-- otherwise every type when it is "all" and every type whose categories
+-- hold the name.
+local function matching_types(seat, name, exact)
+    local index = types_by_name(seat)
+    local key = folded(name)
     if exact then
-        return equal_nocase(row.unit_name, name)
+        return index.names[key] or no_types
     end
-    if equal_nocase(name, "all") then
-        return true
+    if key == "all" then
+        return index.all
     end
-    local categories = row.categories or ""
-    local index = 1
-    while index <= #categories do
-        while index <= #categories and string.byte(categories, index) == 32 do
-            index = index + 1
-        end
-        local start = index
-        while index <= #categories and string.byte(categories, index) ~= 32 do
-            index = index + 1
-        end
-        if start == index then
-            break
-        end
-        if equal_nocase(string.sub(categories, start, index - 1), name) then
-            return true
-        end
-    end
-    return false
+    return index.categories[key] or no_types
 end
 
 local function apply_weight(seat, name, factor)
     local exact = name_is_unit(seat, name)
-    local count = type_count(seat)
-    for index = 1, count - 1 do
-        if type_matches(seat.types[index], name, exact) and seat.weight_locked[index] == 0 then
+    local matched = matching_types(seat, name, exact)
+    for at = 1, #matched do
+        local index = matched[at]
+        if seat.weight_locked[index] == 0 then
             local scaled = truncate_to_int32(seat.weight_percent[index] * factor)
             seat.weight_percent[index] = clamp_percent(scaled)
             if exact then
@@ -374,9 +414,10 @@ end
 
 local function apply_limit(seat, name, limit)
     local exact = name_is_unit(seat, name)
-    local count = type_count(seat)
-    for index = 1, count - 1 do
-        if type_matches(seat.types[index], name, exact) and seat.limit_locked[index] == 0 then
+    local matched = matching_types(seat, name, exact)
+    for at = 1, #matched do
+        local index = matched[at]
+        if seat.limit_locked[index] == 0 then
             seat.limits[index] = limit
             if exact then
                 seat.limit_locked[index] = 1

@@ -681,15 +681,24 @@ local function commander_lead(group, tick)
     if not front.COMMANDER_LEAD_ON then
         return nil
     end
-    local best = nil
-    for _, entry in pairs(sight.memory) do
+    local best, best_id = nil, nil
+    for id, entry in pairs(sight.memory) do
         local info = facts.info[entry.type or 0]
         if info ~= nil and info.is_commander and tick - (entry.tick or -math.huge) <= front.COMMANDER_FRESH
             and (best == nil or entry.tick > best.tick) then
-            best = entry
+            best, best_id = entry, id
         end
     end
     if best == nil then
+        return nil
+    end
+    -- The lead has a key, as every other lead does, and a commander the group failed to close on is passed over
+    -- for STUCK_TICKS (track). With none, round 30's leads (LEAD_LEG) handed track a nil key: after STUCK_RUNS runs
+    -- short of the commander the front faulted ("table index is nil") and stayed off for the rest of the match, so
+    -- no group went for the commander or all in again (Warden 1.2's first releases; found by trials in one mod).
+    local key = "c" .. tostring(best_id)
+    local until_tick = state.stuck[key]
+    if until_tick ~= nil and tick < until_tick then
         return nil
     end
     local x, z = math.floor(best.world_x), math.floor(best.world_z)
@@ -698,7 +707,7 @@ local function commander_lead(group, tick)
         return nil
     end
     front.counts.commander_leads = front.counts.commander_leads + 1
-    return {x = x, z = z, metal = metal, classes = classes}
+    return {x = x, z = z, key = key, metal = metal, classes = classes}
 end
 
 -- Classic's lead with the leads off (sight.nearest_lead): the nearest

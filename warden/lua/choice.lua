@@ -455,6 +455,8 @@ function choice.pick(seat, builder)
         scores = reach.steer(decision, scores, seat.me, left_out(builder, tick))
         -- R43 round 27: aircraft while a commander or a high-yield building is there to strike (reach.lua).
         scores = reach.raid_steer(decision, scores, seat.me)
+        -- R43 round 31 (early raid): fast, cheap armed ground units for the early ground raid (raid.lua).
+        scores = require("raid").steer(decision, scores, seat.me)
         -- R38's draw rule: no transport without a job for it, and no other
         -- unarmed mover nothing uses (transport.lua).
         scores = transport.steer(decision, scores, seat.me)

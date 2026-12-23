@@ -1832,6 +1832,8 @@ local function yield_ratio(type_index)
     end
     return ratio
 end
+-- R43 round 31 (early raid): the ground raid (raid.lua) ranks its targets by the same ratio.
+reach.yield_ratio = yield_ratio
 
 -- A building that yields at least ECON_STRIKE_MULT times the best on a players' menu.
 local function high_yield(type_index)

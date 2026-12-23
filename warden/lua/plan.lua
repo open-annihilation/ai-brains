@@ -79,6 +79,12 @@ plan.COUNTER_WEIGHT = 0.5
 plan.RETREAT = 0.3
 plan.EXPAND = 0.65
 plan.TILT = 0.1
+-- Army first (R43 round 32): from ARMY_FIRST_FROM to ARMY_FIRST_UNTIL ticks
+-- (minutes 3 to 15) the army's share of the strategy split is at least
+-- ARMY_FIRST_SHARE (target_split).
+plan.ARMY_FIRST_SHARE = 0.55
+plan.ARMY_FIRST_FROM = 5400
+plan.ARMY_FIRST_UNTIL = 27000
 -- The army network: from this tick, once the seat remembers an enemy
 -- (I09 trained on mid and late game squads, and a squad's destination
 -- reads the enemies it remembers), and a unit it ordered is Classic's
@@ -169,6 +175,8 @@ function plan.setup(level, options, network_level)
     require("defend").setup(options, plan.active)
     require("placement").setup(options, plan.active)
     require("finish").setup(options, plan.active)
+    -- R43 round 31 (early raid): the early ground raid (raid.lua), at a network level only.
+    require("raid").setup(plan.active)
     if not network_level then
         return
     end
@@ -255,6 +263,8 @@ function plan.first(game, me, start)
         module("defend").begin(own, others)
         module("placement").begin(own, others)
         module("finish").begin()
+        -- R43 round 31 (early raid): the early ground raid's starts and metal spots (raid.lua).
+        module("raid").begin(me)
     end
     if plan.on.army then
         module("army").setup(game, {
@@ -268,7 +278,10 @@ function plan.first(game, me, start)
             map_values = rows.map_values,
             held = function(handle)
                 local held = plan.held
-                return held ~= nil and held(handle)
+                -- R43 round 31 (early raid): the raid's units are its own (raid.lua), as a held unit is the tactical
+                -- layer's.
+                local raiding = plan.raiding
+                return (held ~= nil and held(handle)) or (raiding ~= nil and raiding(handle))
             end,
             own_start = function()
                 return seat_state.start
@@ -376,6 +389,7 @@ end
 
 -- Every turn of a live seat at a network level, before Classic's tasks.
 function plan.tick(me, tick)
+    plan.now = tick
     if not plan.ready then
         return
     end
@@ -441,6 +455,8 @@ function plan.tick(me, tick)
         -- does the finishing rules' turn (finish.lua).
         module("tactics").tick(me, tick)
         module("finish").tick(me, tick)
+        -- R43 round 31 (early raid): the early ground raid (raid.lua), which guards its own faults.
+        module("raid").turn(me, tick)
     end
 end
 
@@ -454,6 +470,9 @@ plan.striking = nil
 -- A unit the transport task holds (transport.lua: a carrier, or cargo it is
 -- loading or carrying), or nil.
 plan.carrying = nil
+
+-- R43 round 31 (early raid): a unit of the early ground raid (raid.lua), or nil: set by raid.begin.
+plan.raiding = nil
 
 -- Whether Classic's tasks leave this unit alone: the tactical layer holds
 -- it, the finishing rules sent it for the enemy commander, or the army
@@ -471,6 +490,11 @@ function plan.claimed(unit, tick)
     -- transport.install).
     local carrying = plan.carrying
     if carrying ~= nil and carrying(unit) then
+        return true
+    end
+    -- R43 round 31 (early raid): a unit of the early ground raid (raid.lua).
+    local raiding = plan.raiding
+    if raiding ~= nil and raiding(unit) then
         return true
     end
     local at = claimed[unit.id]
@@ -498,6 +522,19 @@ local function target_split(mass)
             target[1] = target[1] + plan.TILT
         elseif chance <= plan.RETREAT then
             target[2] = target[2] + plan.TILT
+        end
+    end
+    -- Army first (R43 round 32). From ARMY_FIRST_FROM to ARMY_FIRST_UNTIL ticks the army's share of the target
+    -- is at least ARMY_FIRST_SHARE: one mod's computer player put about 5,600 metal into its army by minute ten
+    -- in the seat's lost games against the seat's 2,000, three quarters of whose spending went to its economy and
+    -- defences. ARMY_FIRST_SHARE 0 turns it off.
+    local now = plan.now or 0
+    if plan.ARMY_FIRST_SHARE > 0 and now >= plan.ARMY_FIRST_FROM and now < plan.ARMY_FIRST_UNTIL then
+        local rest = target[1] + target[3]
+        local least = plan.ARMY_FIRST_SHARE / (1 - plan.ARMY_FIRST_SHARE) * rest
+        if target[2] < least then
+            target[2] = least
+            plan.counts.army_first = (plan.counts.army_first or 0) + 1
         end
     end
     local total = target[1] + target[2] + target[3]
@@ -698,7 +735,8 @@ function plan.status()
         extractor_count,
         plan.first_attack and tostring(plan.first_attack) or "-",
         plan.active and (module("front").status() .. " " .. module("defend").status() .. " " .. module("placement").status()
-            .. " " .. module("replace").status() .. " " .. module("tactics").status() .. " " .. module("finish").status()) or "front off"
+            .. " " .. module("replace").status() .. " " .. module("tactics").status() .. " " .. module("finish").status()
+            .. " " .. module("raid").status()) or "front off"
     )
 end
 

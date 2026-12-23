@@ -223,8 +223,17 @@ function tactics.active()
     return state ~= nil and tactics.rank > 0 and not tactics.disabled and front.active()
 end
 
+-- R43 round 31 (death blasts): a unit sent for an enemy commander whose death blast the commander keeps out of
+-- (blast_call) is held too, until the tick kept for it in `strikers`.
 local function held_check(unit)
-    return state ~= nil and not tactics.disabled and state.held[unit.id] ~= nil
+    if state == nil or tactics.disabled then
+        return false
+    end
+    if state.held[unit.id] ~= nil then
+        return true
+    end
+    local until_tick = state.strikers[unit.id]
+    return until_tick ~= nil and state.now < until_tick
 end
 
 -- A fault turns the layer off for the rest of the match and is printed
@@ -255,12 +264,18 @@ function tactics.setup(game_facts)
         defences_tick = -1,
         dgun_tick = {},
         home_order = {},
+        -- R43 round 31 (death blasts): the units sent for an enemy commander, by id: the tick they are held until; and
+        -- the tick of the layer's last turn.
+        strikers = {},
+        now = 0,
     }
     tactics.disabled = false
     if tactics.rank >= RANK.home then
         commander.setup()
     end
-    if tactics.rank >= RANK.repair and tactics.repair_share > 0 then
+    -- R43 round 31 (death blasts): and with the commander rule, for the units sent for an enemy commander.
+    if (tactics.rank >= RANK.repair and tactics.repair_share > 0)
+        or (tactics.BLAST_ON and tactics.rank >= RANK.commander) then
         plan_module().held = held_check
     end
     -- The commander holds its ground: Classic's squad sort gives it the
@@ -1690,6 +1705,238 @@ tactics.DUEL_EDGE = 0.5
 tactics.counts.duel = {walks = 0, chases = 0, shots = 0, aborts = 0, why = "-"}
 local duel = {over = false, foe = nil}
 
+-- R43 round 31 (death blasts): defined here, ahead of the death-blast rules that end a duel too.
+local function duel_end(why)
+    duel.over = true
+    tactics.counts.duel.aborts = tactics.counts.duel.aborts + 1
+    tactics.counts.duel.why = why
+end
+
+-- R43 round 31 (death blasts) (the maintainer: "make units evade in situations where killing a unit would kill us (i.e.
+-- the mutual death from a commander on commander shot). Retreat and send other units to hit their commander").
+-- In one mod a commander's death blast does 10,000 to 20,000 to a commander near it and a commander's death ends
+-- the game: 13 of 344 test games there were draws with both commanders dead on one tick, 12 of them
+-- the duel's commander firing its close-range weapon point-blank. The commander keeps out of the death blast of
+-- each enemy in sight whose death would kill it now: the reach facts.blast_reach gives for its health, plus its
+-- own box (BLAST_BODY world units for each footprint cell) and BLAST_MARGIN (about a turn's walk of both). It
+-- keeps out of an enemy commander's always (a commander hides its damage, so it may die to any shot), out of
+-- another enemy's when that one is at or under BLAST_SHARE of its health, and it never fires its close-range
+-- weapon at an enemy whose blast would kill it. It backs out away from the enemy, pulled toward home as a flight
+-- is (homeward), to at least BLAST_STEP past that reach and at least BLAST_FLEE world units at a time, with
+-- walk_home's order (a far point kept for a few turns: a new order every turn left a laptop trial's commander
+-- standing at a cliff's edge while the enemy commander walked up to it). In the duel it fires only from outside
+-- the blast, with its close-range weapon when its duel distance passes the blast by BLAST_BAND, else with its
+-- other weapons when their reach does (a thinner band, and the enemy commander's step toward it takes it
+-- inside), and otherwise it stands off BLAST_STEP past the blast's edge. While it keeps out of an enemy
+-- commander's blast it calls the nearest BLAST_SEND armed units of the strike groups within BLAST_NEAR of that
+-- commander to attack it; Classic's tasks leave them alone for BLAST_HOLD ticks after the last call. A duel
+-- whose commander can shoot from outside the blast with no weapon at full health, and has fewer than
+-- BLAST_CALL_MIN armed units of the strike groups to call, ends ("blast") and the commander builds at home: in
+-- laptop trials of the baseline's drawn games a commander standing off at minute two had no army to call, and
+-- the faster enemy commander chased it down and died beside it all the same. BLAST_ON false turns it all off
+-- (round 30's play).
+tactics.BLAST_ON = true
+tactics.BLAST_BODY = 8
+tactics.BLAST_MARGIN = 32
+tactics.BLAST_STEP = 32
+tactics.BLAST_FLEE = 256
+tactics.BLAST_BAND = 64
+tactics.BLAST_SHARE = 0.35
+tactics.BLAST_SEND = 24
+tactics.BLAST_NEAR = 3000
+tactics.BLAST_HOLD = 450
+tactics.BLAST_CALL_MIN = 6
+tactics.counts.blast = {dodges = 0, standoffs = 0, shots = 0, held = 0, calls = 0, sent = 0}
+
+-- R43 round 31 (death blasts): how far from an enemy of type `enemy_type` a unit of type `own_type` with `health` hit
+-- points keeps its centre so that the enemy's death blast does not kill it; 0 when the blast cannot.
+local function blast_keep(own_type, health, enemy_type)
+    if not tactics.BLAST_ON or type(health) ~= "number" then
+        return 0
+    end
+    local reach = facts.blast_reach(enemy_type, own_type, health)
+    if reach <= 0 then
+        return 0
+    end
+    local values = facts.info[own_type].values
+    local body = math.max(values.footprint_x or 0, values.footprint_z or 0) * tactics.BLAST_BODY
+    return reach + body + tactics.BLAST_MARGIN
+end
+
+-- R43 round 31 (death blasts): the point `distance` world units from (tx, tz) on the way to (x, z), on the map.
+local function blast_point(x, z, tx, tz, distance)
+    local dx, dz = x - tx, z - tz
+    local length = math.sqrt(dx * dx + dz * dz)
+    if length < 1 then
+        dx, dz, length = 1, 0, 1
+    end
+    return clamp_to_map(tx + dx / length * distance, tz + dz / length * distance)
+end
+
+-- R43 round 31 (death blasts): the enemy among `nearby` whose death blast the commander `cmd` ({type, x, z, health}) is
+-- inside: an enemy commander, or another finished enemy at or under BLAST_SHARE of its health; the nearest by the
+-- depth it is inside, and the distance to keep from it. Nil when there is none.
+local function blast_threat(cmd, nearby)
+    local best, best_keep, best_depth = nil, 0, 0
+    for _, e in ipairs(nearby) do
+        local info = facts.info[e.type]
+        local dying = info.is_commander
+            or (e.built and e.health <= tactics.BLAST_SHARE * math.max(1, info.values.max_damage or 1))
+        if dying then
+            local keep = blast_keep(cmd.type, cmd.health, e.type)
+            local depth = keep - math.sqrt(distance2(e.x, e.z, cmd.x, cmd.z))
+            if keep > 0 and depth > best_depth then
+                best, best_keep, best_depth = e, keep, depth
+            end
+        end
+    end
+    return best, best_keep
+end
+
+-- R43 round 31 (death blasts): how many armed units of the strike groups free for an order can hurt a type.
+local function blast_callable(me, target_type, tick)
+    local count = 0
+    for _, squad in ipairs(GROUPS) do
+        for _, s in ipairs(soldiers_of(me, squad, tick)) do
+            if s.free and fire(s.type, target_type) > 0 then
+                count = count + 1
+            end
+        end
+    end
+    return count
+end
+
+-- R43 round 31 (death blasts): whether the commander `unit` at full health can shoot a commander of `foe_type` from
+-- outside its death blast (by BLAST_BAND) with its close-range weapon's duel distance `reach` or its other
+-- weapons, or the blast cannot kill it.
+local function blast_shootable(unit, foe_type, reach)
+    local most = unit.max_health ~= nil and facts.number_of(unit.max_health) or nil
+    local keep = blast_keep(unit.type_index, most, foe_type)
+    if keep <= 0 then
+        return true
+    end
+    local _, other = fire(unit.type_index, foe_type)
+    return (matchup.manual_reach(unit.type_index) > 0 and reach >= keep + tactics.BLAST_BAND)
+        or other >= keep + tactics.BLAST_BAND
+end
+
+-- R43 round 31 (death blasts): the nearest BLAST_SEND armed units of the strike groups within BLAST_NEAR of the enemy
+-- commander `target` (enemies_near's) attack it, held from Classic's tasks for BLAST_HOLD ticks. Returns how many
+-- it called.
+local function blast_call(me, target, tick)
+    for id, until_tick in pairs(state.strikers) do
+        if until_tick <= tick then
+            state.strikers[id] = nil
+        end
+    end
+    local near = tactics.BLAST_NEAR * tactics.BLAST_NEAR
+    local picks = {}
+    for _, squad in ipairs(GROUPS) do
+        for _, s in ipairs(soldiers_of(me, squad, tick)) do
+            if (s.free or state.strikers[s.id] ~= nil) and fire(s.type, target.type) > 0 then
+                local d2 = distance2(s.x, s.z, target.x, target.z)
+                if d2 <= near then
+                    picks[#picks + 1] = {s = s, d = d2}
+                end
+            end
+        end
+    end
+    table.sort(picks, function(a, b)
+        if a.d ~= b.d then
+            return a.d < b.d
+        end
+        return a.s.id < b.s.id
+    end)
+    tactics.counts.blast.calls = tactics.counts.blast.calls + 1
+    local called = math.min(#picks, tactics.BLAST_SEND)
+    for at = 1, called do
+        local s = picks[at].s
+        state.strikers[s.id] = tick + tactics.BLAST_HOLD
+        if give_attack(s, target, tick) then
+            tactics.counts.blast.sent = tactics.counts.blast.sent + 1
+        end
+    end
+    return called
+end
+
+-- R43 round 31 (death blasts): where the commander at (x, z) backs out to from the enemy `e` it keeps `keep` from: away
+-- from it, pulled toward home (homeward), BLAST_STEP past `keep` and at least BLAST_FLEE world units off.
+local function blast_out(me, x, z, e, keep)
+    local dx, dz = x - e.x, z - e.z
+    local d = math.sqrt(dx * dx + dz * dz)
+    if d < 1 then
+        dx, dz, d = 1, 0, 1
+    end
+    local home_x, home_z = home_place(me)
+    local ux, uz = homeward(x, z, dx / d, dz / d, home_x ~= nil and {x = home_x, z = home_z} or nil)
+    local step = math.max(tactics.BLAST_FLEE, keep + tactics.BLAST_STEP - d)
+    return clamp_to_map(x + ux * step, z + uz * step)
+end
+
+-- R43 round 31 (death blasts): the commander `unit` at (x, z) backs out from the enemy `e` it keeps `keep` from, and calls
+-- the army on it when it is a commander.
+local function blast_dodge(me, tick, unit, x, z, e, keep)
+    local tx, tz = blast_out(me, x, z, e, keep)
+    walk_home(unit, tx, tz, tick)
+    tactics.counts.blast.dodges = tactics.counts.blast.dodges + 1
+    if facts.info[e.type].is_commander then
+        blast_call(me, e, tick)
+    end
+end
+
+-- R43 round 31 (death blasts): the duel's turn in sight of an enemy commander `target` whose death blast would kill the
+-- commander within `keep` of it. It fires from outside the blast: with its close-range weapon when its duel
+-- distance `reach` passes `keep` by BLAST_BAND, else with its other weapons when their reach against the target
+-- does; outside that band it walks to the band's middle. With no weapon that reaches past the blast it stands
+-- off BLAST_STEP past `keep` and calls the army on the target. Inside `keep` it backs out (blast_out).
+local function duel_blast(me, tick, unit, x, z, target, keep, reach)
+    local d = math.sqrt(distance2(target.x, target.z, x, z))
+    local manual = matchup.manual_reach(unit.type_index) > 0 and reach >= keep + tactics.BLAST_BAND
+    local _, other = fire(unit.type_index, target.type)
+    local band = other >= keep + tactics.BLAST_BAND
+    local shoot = 0
+    if manual then
+        shoot = reach
+    elseif band then
+        shoot = other
+    end
+    if shoot > 0 and d >= keep and d <= shoot then
+        local last = state.dgun_tick[unit.id]
+        if manual and (last == nil or tick - last >= tactics.DGUN_GAP) then
+            unit:dgun(target.handle, false)
+            state.dgun_tick[unit.id] = tick
+            tactics.counts.duel.shots = tactics.counts.duel.shots + 1
+            tactics.counts.blast.shots = tactics.counts.blast.shots + 1
+        elseif band then
+            unit:attack(target.handle)
+            tactics.counts.blast.shots = tactics.counts.blast.shots + 1
+        end
+        return true
+    end
+    if shoot <= 0 then
+        if blast_call(me, target, tick) < tactics.BLAST_CALL_MIN then
+            duel_end("blast")
+            return false
+        end
+        tactics.counts.blast.standoffs = tactics.counts.blast.standoffs + 1
+    end
+    local stand = shoot > 0 and (keep + shoot) / 2 or keep + tactics.BLAST_STEP
+    if d < keep then
+        tactics.counts.blast.dodges = tactics.counts.blast.dodges + 1
+        local tx, tz = blast_out(me, x, z, target, keep)
+        walk_home(unit, tx, tz, tick)
+    elseif d > stand then
+        local tx, tz = blast_point(x, z, target.x, target.z, stand)
+        walk_home(unit, tx, tz, tick)
+        if shoot > 0 then
+            tactics.counts.duel.chases = tactics.counts.duel.chases + 1
+        end
+    else
+        walk_home(unit, x, z, tick)
+    end
+    return true
+end
+
 -- The enemy at the nearest other start: its start {x, z} and its side's commander type (the mod's side table
 -- names it; me:players gives each player's side and start), read once; nil where either is unknown.
 local function duel_foe(me, x, z)
@@ -1761,12 +2008,6 @@ function tactics.dueling(tick)
     return tactics.DUEL_UNTIL > 0 and not duel.over and (tick or 0) >= tactics.DUEL_FROM
 end
 
-local function duel_end(why)
-    duel.over = true
-    tactics.counts.duel.aborts = tactics.counts.duel.aborts + 1
-    tactics.counts.duel.why = why
-end
-
 -- One duel turn for a commander at (x, z); false when the duel is over.
 local function duel_turn(me, tick, unit, x, z)
     if tick >= tactics.DUEL_UNTIL or (duel.ends ~= nil and tick >= duel.ends) then
@@ -1791,7 +2032,14 @@ local function duel_turn(me, tick, unit, x, z)
         end
         duel.ends = tick + walk + tactics.DUEL_FIGHT
     end
-    local share = health_share(unit)
+    -- R43 round 31 (death blasts): no walk to a commander it cannot shoot from outside its death blast, with no army to
+    -- call on it.
+    if not blast_shootable(unit, foe.type, duel_distance(unit.type_index))
+        and blast_callable(me, foe.type, tick) < tactics.BLAST_CALL_MIN then
+        duel_end("blast")
+        return false
+    end
+    local share, health = health_share(unit)
     local nearby = enemies_near(x, z, 16)
     local target, danger = nil, 0
     for _, e in ipairs(nearby) do
@@ -1817,6 +2065,11 @@ local function duel_turn(me, tick, unit, x, z)
             return false
         end
         local reach = duel_distance(unit.type_index)
+        -- R43 round 31 (death blasts): never from inside the target's death blast when it would kill the commander.
+        local keep = blast_keep(unit.type_index, health, target.type)
+        if keep > 0 then
+            return duel_blast(me, tick, unit, x, z, target, keep, reach)
+        end
         if reach > 0 and distance2(target.x, target.z, x, z) <= reach * reach then
             local last = state.dgun_tick[unit.id]
             if matchup.manual_reach(unit.type_index) > 0 and (last == nil or tick - last >= tactics.DGUN_GAP) then
@@ -1831,6 +2084,14 @@ local function duel_turn(me, tick, unit, x, z)
             tactics.counts.duel.chases = tactics.counts.duel.chases + 1
         end
         return true
+    end
+    -- R43 round 31 (death blasts): and out of a dying enemy's blast on the way.
+    if health ~= nil then
+        local blast, keep = blast_threat({type = unit.type_index, x = x, z = z, health = health}, nearby)
+        if blast ~= nil then
+            blast_dodge(me, tick, unit, x, z, blast, keep)
+            return true
+        end
     end
     walk_home(unit, foe.x, foe.z, tick)
     tactics.counts.duel.walks = tactics.counts.duel.walks + 1
@@ -1869,6 +2130,16 @@ local function commander_turn(me, tick)
                 local home_x, home_z = home_place(me)
                 local action, a, b = tactics.commander_plan(cmd, nearby, threats, matchup.manual_reach(cmd.type), fire,
                     #nearby > 0 and own_metal_near(x, z) or 0, home_x ~= nil and {x = home_x, z = home_z} or nil)
+                -- R43 round 31 (death blasts): out of a dying enemy's death blast first, and the close-range weapon never
+                -- at an enemy whose blast would kill the commander where it stands.
+                local blast, keep = blast_threat(cmd, nearby)
+                if blast == nil and action == "dgun" then
+                    local reach = blast_keep(cmd.type, health, a.type)
+                    if reach > 0 and distance2(a.x, a.z, x, z) < reach * reach then
+                        blast, keep = a, reach
+                        tactics.counts.blast.held = tactics.counts.blast.held + 1
+                    end
+                end
                 local home_action, hx, hz
                 if tactics.rank >= RANK.home and action ~= "dgun" then
                     local present, _, idle = unit:head_order()
@@ -1880,7 +2151,9 @@ local function commander_turn(me, tick)
                         contacts = radar_contacts(me),
                     }, tick)
                 end
-                if action == "dgun" then
+                if blast ~= nil then
+                    blast_dodge(me, tick, unit, x, z, blast, keep)
+                elseif action == "dgun" then
                     local last = state.dgun_tick[unit.id]
                     if last == nil or tick - last >= tactics.DGUN_GAP then
                         unit:dgun(a.handle, false)
@@ -1986,6 +2259,8 @@ function tactics.tick(me, tick)
     if not tactics.active() then
         return
     end
+    -- R43 round 31 (death blasts): the tick the held units' ticks are read against (held_check).
+    state.now = tick
     local ok, problem = pcall(turn, me, tick)
     if not ok then
         tactics.fault(problem)
@@ -2014,6 +2289,10 @@ function tactics.status()
     end
     local d = tactics.counts.duel
     text = text .. string.format(" duel walks %d chases %d shots %d ended %s", d.walks, d.chases, d.shots, d.why)
+    -- R43 round 31 (death blasts).
+    local b = tactics.counts.blast
+    text = text .. string.format(" blast dodges %d standoffs %d shots %d held %d calls %d sent %d",
+        b.dodges, b.standoffs, b.shots, b.held, b.calls, b.sent)
     return text
 end
 

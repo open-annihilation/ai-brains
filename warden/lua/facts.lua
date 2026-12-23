@@ -93,6 +93,10 @@ facts.menus_ready = false
 -- the types some players' menu offers (facts.load_menus). `menu_fallbacks` counts the builders that did.
 facts.MENU_FALLBACK_ON = true
 facts.menu_fallbacks = 0
+-- R43 round 31 (early raid): the types on a computer-player list that no players' menu holds, as a set of type
+-- indexes, and how many (facts.load_menus).
+facts.computer_only = {}
+facts.computer_only_count = 0
 facts.map = nil
 
 local function number_of(value)
@@ -511,6 +515,26 @@ function facts.load_menus()
             print("facts: " .. facts.menu_fallbacks .. " builders with an empty players' menu use their computer-player list")
         end
     end
+    -- R43 round 31 (early raid): the computer players' own types, for the raid's targets (raid.lua): a type on some
+    -- builder's computer-player list that no builder's players' menu holds (after the fallback above). One mod's
+    -- computer players build copies of key buildings that only they can (extractors at four times the rate, power
+    -- plants that also make metal); the seat never builds them, since the draw reads only the players' menus.
+    facts.computer_only = {}
+    facts.computer_only_count = 0
+    local offered = {}
+    for index = 1, facts.count do
+        for _, built in ipairs(facts.info[index].menu) do
+            offered[built] = true
+        end
+    end
+    for index = 1, facts.count do
+        for _, built in ipairs(lists[index]) do
+            if not offered[built] and not facts.computer_only[built] and facts.info[built] ~= nil then
+                facts.computer_only[built] = true
+                facts.computer_only_count = facts.computer_only_count + 1
+            end
+        end
+    end
     -- Upgrades (R43 round 8, decision 91): a type with no footprint that builds nothing, on the menu of one
     -- immobile type only, is that structure's upgrade (one mod's fusion plants, towers and pads build
     -- theirs; another mod's silos build their rounds the same way). A structure whose menu holds nothing but its
@@ -652,6 +676,55 @@ function facts.weapon_field(index, slot, field)
         return nil
     end
     return weapon[field]
+end
+
+-- R43 round 31 (death blasts): a type's death blast, read from its explode-as weapon, so that the seat's commander can keep
+-- out of the blast that a dying enemy commander sets off (13 of 344 test games in one mod were draws: the
+-- commander killed the enemy's point-blank and died in its blast on the same tick). The blast's radius is half
+-- its area of effect (the game reads the area unsigned and measures from the blast to the nearest point of a
+-- unit's box), `edge` the share of its damage it still does at that radius (its edge effectiveness, 0 to 1: the
+-- game scales the damage by (1 - reach / radius)^2 * (1 - edge) + edge inside the radius), `damage` what it does
+-- to a unit of type `against` (the weapon's damage entry for that type, else its default). Nil when the type
+-- has no such weapon or its blast has no radius or no damage. A unit killed dies with its explode-as weapon;
+-- self-destruct-as is its own player's order.
+local blast_cache = {}
+
+function facts.death_blast(index, against)
+    local key = index * 65536 + against
+    local cached = blast_cache[key]
+    if cached == nil then
+        cached = false
+        local record = units[index]
+        local weapon = record ~= nil and facts.info[against] ~= nil and weapon_of(record, "explode_as") or nil
+        if weapon ~= nil then
+            local area = truncate(weapon.areaofeffect)
+            if area < 0 then
+                area = area + 0x10000
+            end
+            local damage = number_of(weapon:damage(against))
+            local edge = math.max(0, math.min(1, number_of(weapon.edgeeffectiveness)))
+            if area > 0 and damage > 0 then
+                cached = {radius = area / 2, edge = edge, damage = damage}
+            end
+        end
+        blast_cache[key] = cached
+    end
+    return cached or nil
+end
+
+-- R43 round 31 (death blasts): within what reach (world units, from the blast to the nearest point of a unit's box) the
+-- death blast of type `index` kills a unit of type `against` that has `health` hit points left: the reach at
+-- which the blast's damage, scaled toward its edge, comes down to that health; 0 when its centre does less.
+function facts.blast_reach(index, against, health)
+    local blast = facts.death_blast(index, against)
+    if blast == nil or type(health) ~= "number" or blast.damage < health then
+        return 0
+    end
+    local need = math.max(0, health) / blast.damage
+    if need <= blast.edge or blast.edge >= 1 then
+        return blast.radius
+    end
+    return blast.radius * (1 - math.sqrt((need - blast.edge) / (1 - blast.edge)))
 end
 
 local weapon_facts_cache = {}

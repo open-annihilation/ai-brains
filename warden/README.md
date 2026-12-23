@@ -47,10 +47,17 @@ base game:
   building that yields far more than anything a player can build;
 - the commander duel: early in a game, where its commander wins a stand-up
   fight with the enemy's and can walk there in a few minutes, it goes and
-  fights it.
+  fights it, but never from inside the blast the enemy commander sets off
+  when it dies: it backs out of that blast and sends its army in instead;
 - going for the enemy's commander from the fifth minute when it has seen no
   army at all, and strike groups that march by legs of a route, so a player
-  who builds and never attacks is still found.
+  who builds and never attacks is still found;
+- in mods whose computer players build boosted buildings only they can, an
+  early raid by a few fast, cheap ground units on those buildings, then on
+  extractors and builders;
+- from the third minute to the fifteenth, at least half its spending on its
+  army, and no more defences once their share of its spending runs ahead of
+  strong players'.
 
 ## Its voice
 
@@ -117,6 +124,12 @@ oa-tool brain check warden.oabrain --game-dir /path/to/totala --level learned
   computer player it plays as 1.1 does. Its second release lets several Warden
   seats take turns: each waits behind the computer seats before it and keeps
   quiet once one has spoken, so they no longer answer the same line at once.
+  Its third release keeps its commander out of a dying commander's blast,
+  raids boosted computer-player buildings early, puts more into its army and
+  less into defences early on, and fixes strike groups that stopped going for
+  the enemy commander for the rest of a match after a fault. It also starts in
+  mods with very many units, where reading the computer-player profile took
+  longer than a brain has to start and the built-in player took its seat.
 - **1.1**: plays mods that mark their players' units with a side of their
   own and give their computer players boosted buildings: factories that carry
   a weapon now build, builders with an empty players' menu use their

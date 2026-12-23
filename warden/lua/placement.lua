@@ -125,13 +125,14 @@ placement.TEMPERATURE = 1.0
 -- settles about two thirds of the way from where the network draws it (0.5
 -- to about 0.41 with a target of 0.25), so the weight here is 1: the defences'
 -- odds are scaled by the target's over the seat's. Once the mean deficit
--- is at or below minus SHARE_STOP (the seat's odds of a defence are e^0.7,
--- twice, the learned share's) no defence is drawn at all, and a builder
--- with no other option waits: the weighting alone left the seat's share at
--- 0.48 of its spending against strong players' 0.23.
+-- is at or below minus SHARE_STOP (the seat's odds of a defence are e^0.2,
+-- 1.2 times, the learned share's; e^0.7 before R43 round 32) no defence is
+-- drawn at all, and a builder with no other option waits: the weighting
+-- alone left the seat's share at 0.48 of its spending against strong
+-- players' 0.23.
 placement.SHARE_WEIGHT = 1.0
 placement.SHARE_CAP = 2
-placement.SHARE_STOP = 0.7
+placement.SHARE_STOP = 0.2
 placement.SMOOTH = 100
 placement.CHANCE_FLOOR = 0.02
 -- The wall rule: with at least WALL_TURRETS of its own defences started, a
