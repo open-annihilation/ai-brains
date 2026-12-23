@@ -824,8 +824,11 @@ end
 -- asked a route for every 64-unit cell its members stood in, over a
 -- hundred in one turn, and one such turn ran past 250 milliseconds on the
 -- busy laptop and stopped the seat (R11, a water map in a mod). Nil when
--- this turn's routes are spent.
-army.ROUTES_PER_TURN = 24
+-- this turn's routes are spent. R43 round 34: 8, from 24: a route costs the
+-- engine about a millisecond on a fast computer and several on the build
+-- farm's, and 24 in one army turn still ran past 250 milliseconds there late
+-- in large games; a squad whose routes run out is ordered on the next turn.
+army.ROUTES_PER_TURN = 8
 local route_seen = {}
 local route_tick = -1
 local route_asked = 0

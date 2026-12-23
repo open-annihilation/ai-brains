@@ -42,6 +42,27 @@ local tactics = require("tactics")
 
 local construction = {}
 
+-- R43 round 33: builders asked for a pick in one turn. Each pick reads the
+-- menu, runs the production network and searches for a site; seven in one
+-- turn came to about six million instructions, past the 250 milliseconds a
+-- turn may take on a slower computer late in a large game, and the engine
+-- then hands the seat to the built-in player. The task asks this many and
+-- runs again on the next tick for the rest, from where it stopped, and sends
+-- idle builders to patrol only once every builder has been asked.
+construction.TURN_PICKS = 2
+-- Where the next turn goes on: the squad, the index of the next builder and
+-- the tick it was left on; nil when the last turn asked every builder.
+local resume = nil
+
+-- The first builder this turn asks: where the last turn stopped, when it was
+-- the tick before in the same squad.
+local function first_index(squad, tick)
+    if resume ~= nil and resume.squad == squad and resume.tick + 1 == tick then
+        return resume.index
+    end
+    return 1
+end
+
 local ability_capture = 0x1000
 local commander_patrol_quota = 5
 local builder_patrol_radius = 0x1400000
@@ -204,7 +225,7 @@ function construction.picking(seat, squad)
         return picking
     end
     local me = seat.me
-    for index = 1, state.count do
+    for index = first_index(squad, state.tick), state.count do
         local unit = me:squad_member(squad, index)
         if unit ~= nil then
             local type_index = unit.type_index
@@ -217,6 +238,9 @@ function construction.picking(seat, squad)
                 end
                 if busy ~= true then
                     picking[#picking + 1] = unit
+                    if #picking >= construction.TURN_PICKS then
+                        break
+                    end
                 end
             end
         end
@@ -224,10 +248,13 @@ function construction.picking(seat, squad)
     return picking
 end
 
+-- Returns true when builders are left to ask: the task then runs again on
+-- the next tick (brain.lua).
 function construction.run(seat, squad)
     local state = tick_state(seat, squad)
     if state == nil then
-        return
+        resume = nil
+        return false
     end
     local me = seat.me
     local count = state.count
@@ -237,11 +264,22 @@ function construction.run(seat, squad)
     local builders = state.builders
     local base = knowledge.base(seat)
     local map = seat.game ~= nil and seat.game.map or nil
-    for index = 1, count do
+    local asked = 0
+    for index = first_index(squad, tick), count do
         local unit = me:squad_member(squad, index)
         if unit ~= nil then
             local type_index = unit.type_index
             local row = type(type_index) == "number" and seat.types[type_index] or nil
+            if type(row) == "table" and (row.build_count or 0) ~= 0 and asked >= construction.TURN_PICKS then
+                local present, busy = unit:head_order()
+                if present ~= "ReclaimUnit" and busy ~= true
+                    and not holds_back(row, builders, withhold, held, tick) then
+                    -- A builder to ask with this turn's asking done: the next
+                    -- tick goes on from it.
+                    resume = {squad = squad, index = index, tick = tick}
+                    return true
+                end
+            end
             if type(row) == "table" and (row.build_count or 0) ~= 0 then
                 local held_back = holds_back(row, builders, withhold, held, tick)
                 local present, busy = unit:head_order()
@@ -259,6 +297,7 @@ function construction.run(seat, squad)
                     held_back = true
                 end
                 if not held_back and busy ~= true then
+                    asked = asked + 1
                     local pick = choice.pick(seat, unit)
                     -- A network pick that finds no site is drawn again from the
                     -- turn's scores (choice.redraw, which answers 0 for a
@@ -397,6 +436,8 @@ function construction.run(seat, squad)
             end
         end
     end
+    resume = nil
+    return false
 end
 
 return construction

@@ -234,7 +234,11 @@ function hooks.start(game, me, saved)
         rally.run(seat, seat.tasks[3])
     end
     seat.tasks[4].run = function()
-        construction.run(seat, seat.tasks[4].squad)
+        -- R43 round 33: builders left to ask are asked on the next tick
+        -- (construction.TURN_PICKS).
+        if construction.run(seat, seat.tasks[4].squad) then
+            seat.tasks[4].next = ((seat.me.tick or 0) + 1) & 0xFFFFFFFF
+        end
     end
     seat.tasks[5].run = function()
         structures.run(seat, seat.tasks[5].squad)

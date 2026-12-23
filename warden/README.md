@@ -118,6 +118,12 @@ oa-tool brain check warden.oabrain --game-dir /path/to/totala --level learned
 
 ## Versions
 
+- **1.3**: keeps its turns short. When many builders wait for work it asks
+  two of them a turn, not all at once, and its army checks fewer routes a
+  turn. On a slower computer late in a large game a single long turn made
+  the engine hand its seat to the built-in computer player for the rest of
+  the match; in testing that now happens about a fifth as often, and it wins
+  as many games as 1.2.
 - **1.2**: its voice; goes for the enemy commander from the fifth minute
   when it has seen no army, and its strike groups march by legs of a route
   again, so a player who never attacks is found. Against the built-in Hard
