@@ -18,6 +18,8 @@
 --   the first turn the seat owns a unit
 --                    the menus, the map's facts, the match record
 --   tick < 600       the seat count is brought up to date
+-- The ticks below are the seat's own (stagger.lua): the match's for its first
+-- computer seat, a few ticks later for each one after it.
 --   tick % 30 == 7   the enemies in sight are remembered
 --   tick % 300 == 0  a state record, when recording
 --   from tick 0      at a network level, at record and on a replay seat,
@@ -35,6 +37,7 @@
 
 local air_raid = require("tasks.air_raid")
 local army = require("army")
+local stagger = require("stagger")
 local choice = require("choice")
 local construction = require("tasks.construction")
 local econ = require("econ")
@@ -170,6 +173,7 @@ function hooks.start(game, me, saved)
         me = me,
         game = game,
         sort_countdown = 30,
+        moved = {},
         rules = loaded_rules,
         types = types.load(game),
         tasks = {},
@@ -252,6 +256,7 @@ function hooks.start(game, me, saved)
     seat.tasks[9].run = function()
         siege.run(seat, seat.tasks[9])
     end
+    stagger.begin(me)
     knowledge.create(seat)
     if me.handed_over then
         profile.apply_handed(seat)
@@ -561,6 +566,16 @@ local function picking_now(seat, tick)
     return picking
 end
 
+-- The ticks to the next run of one of Classic's regular tasks: its interval,
+-- and once, as the seat's own beat begins (stagger.lua), the way to that beat.
+local function regular_interval(seat, name, tick, interval)
+    if tick < stagger.FROM or seat.moved[name] then
+        return interval
+    end
+    seat.moved[name] = true
+    return stagger.move(tick, interval)
+end
+
 local function classic_turn(seat, tick)
     if seat.builds_ready ~= 1 then
         types.refresh_builds(seat.types, seat.game)
@@ -571,7 +586,7 @@ local function classic_turn(seat, tick)
     end
     seat.sort_countdown = seat.sort_countdown - 1
     if seat.sort_countdown < 1 then
-        seat.sort_countdown = 30
+        seat.sort_countdown = regular_interval(seat, "sort", tick, 30)
         brain.section("sort")
         squads.sort(seat)
     end
@@ -585,11 +600,19 @@ local function classic_turn(seat, tick)
             if task.kind ~= "idle" then
                 brain.section("task" .. index)
                 local interval = task.every
+                local moved = seat.moved[index]
                 if type(interval) == "function" then
                     interval = interval()
+                else
+                    interval = regular_interval(seat, index, tick, interval)
                 end
-                task.next = (tick + interval) & 0xFFFFFFFF
+                local due = (tick + interval) & 0xFFFFFFFF
+                task.next = due
                 task.run()
+                if task.next ~= due then
+                    -- The task goes on next tick: it moves to the seat's beat when it is done.
+                    seat.moved[index] = moved
+                end
             end
         end
     end
@@ -641,7 +664,7 @@ function hooks.onTick(tick)
                 facts.map.seats = alive
             end
         end
-        if tick % 30 == 7 then
+        if stagger.of(tick) % 30 == 7 then
             sight.look(tick, me)
             sight.prune(me, tick)
         end
@@ -658,7 +681,7 @@ function hooks.onTick(tick)
             brain.section("voice")
             voice.tick(me, tick)
         end
-        if tick % 30 == 13 then
+        if stagger.of(tick) % 30 == 13 then
             local refused = refused_now()
             if refused > refused_seen then
                 refused_seen = refused

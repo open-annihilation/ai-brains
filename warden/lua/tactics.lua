@@ -46,6 +46,7 @@
 -- play on.
 
 local commander = require("commander")
+local stagger = require("stagger")
 local econ = require("econ")
 local enemy = require("enemy")
 local facts = require("facts")
@@ -2239,17 +2240,17 @@ end
 -- The turn ------------------------------------------------------------------
 
 local function turn(me, tick)
-    local phase = tick % tactics.BEAT
+    local phase = stagger.of(tick) % tactics.BEAT
     for _, squad in ipairs(GROUPS) do
         local group = state.groups[squad]
         if phase == PHASE[squad] or (group ~= nil and group.due) then
             beat(me, squad, tick)
         end
     end
-    if tactics.rank >= RANK.repair and tactics.repair_share > 0 and tick % tactics.REPAIR_EVERY == tactics.REPAIR_PHASE then
+    if tactics.rank >= RANK.repair and tactics.repair_share > 0 and stagger.of(tick) % tactics.REPAIR_EVERY == tactics.REPAIR_PHASE then
         repair_turn(me, tick)
     end
-    if tactics.rank >= RANK.commander and tick % tactics.COMMANDER_EVERY == tactics.COMMANDER_PHASE then
+    if tactics.rank >= RANK.commander and stagger.of(tick) % tactics.COMMANDER_EVERY == tactics.COMMANDER_PHASE then
         commander_turn(me, tick)
     end
 end

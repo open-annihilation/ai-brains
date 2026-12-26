@@ -118,6 +118,12 @@ oa-tool brain check warden.oabrain --game-dir /path/to/totala --level learned
 
 ## Versions
 
+- **1.4**: several Wardens in one match no longer think on the same tick. Each
+  works a few ticks after the one before it, so a match with many of them
+  stops stalling every few seconds. Its army also finishes checking that a
+  scattered squad can reach its target. Before, and most of all in 1.3, such a
+  squad could begin the check again on every tick, which slowed the match and
+  left the squad without its order.
 - **1.3**: keeps its turns short. When many builders wait for work it asks
   two of them a turn, not all at once, and its army checks fewer routes a
   turn. On a slower computer late in a large game a single long turn made

@@ -20,6 +20,7 @@
 --     remembered enemy anti-nuke. It fires only where that loss is at least WORTH times a round's metal; an
 --     aim is given again only when the place moves by more than the blast or after HOLD ticks.
 
+local stagger = require("stagger")
 local econ = require("econ")
 local enemy = require("enemy")
 local facts = require("facts")
@@ -355,12 +356,18 @@ local function best_place(me, tick, lx, lz, range, blast)
 end
 
 local last_turn = -math.huge
+local moved = false
 
 function nuke.turn(me, tick)
     if not nuke.ON or nuke.disabled or me == nil or tick - last_turn < nuke.FIRE_EVERY then
         return
     end
     last_turn = tick
+    if not moved and tick >= stagger.FROM then
+        -- Once: the next turn falls on the seat's own beat.
+        moved = true
+        last_turn = tick + stagger.move(tick, nuke.FIRE_EVERY) - nuke.FIRE_EVERY
+    end
     local list = me:units()
     if not nuke.can_stockpile(list[1]) then
         return

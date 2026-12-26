@@ -20,6 +20,7 @@
 -- above ENERGY_MARGIN of the drain; a damaged defence (under HEALTHY of its health) is in a fight and stays.
 
 local econ = require("econ")
+local stagger = require("stagger")
 local facts = require("facts")
 local maker = require("maker")
 local placement = require("placement")
@@ -306,7 +307,7 @@ local function slot_turn(me, tick, money)
 end
 
 function replace.turn(me, tick)
-    if not replace.ON or tick % replace.EVERY ~= replace.PHASE then
+    if not replace.ON or stagger.of(tick) % replace.EVERY ~= replace.PHASE then
         return
     end
     local money = econ.money(me)

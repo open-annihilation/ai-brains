@@ -51,6 +51,7 @@
 -- defences, and the network picks which.
 
 local enemy = require("enemy")
+local stagger = require("stagger")
 local facts = require("facts")
 local routes = require("routes")
 local rows = require("rows")
@@ -468,7 +469,7 @@ function defend.tick(me, tick)
             print(string.format("defend: tick %d hold from, defences %d", tick, state.defences))
         end
     end
-    if tick % defend.LOOK_EVERY == defend.LOOK_PHASE then
+    if stagger.of(tick) % defend.LOOK_EVERY == defend.LOOK_PHASE then
         local count, metal = defend.near_force(tick)
         defend.look_at_wave(count, metal, tick)
         if state.wave ~= nil then

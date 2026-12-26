@@ -5,7 +5,7 @@ oabrain: 1
 id: warden
 name: Warden
 description: "A computer player trained on thousands of recorded games between strong players. Neural networks trained on those games choose what it builds, how it splits its spending, what the enemy has built out of sight, where its squads go, when its strike groups attack and where they head, and where it places its defences; rules of its own run the fight: focus fire on damaged units, kiting, the hunt for the enemy commander, a commander kept safe once the battle is underway, and, late in a game, nuclear launchers and anti-nukes aimed where the blast costs the enemy the most metal. It keeps its economy in step with its spending, sends aircraft to look over the enemy's start and strike its commander, and, early in a game, takes its commander to fight the enemy's where it wins that fight. Now and then it speaks in chat, as an ancient war intelligence, at the moments a match turns. Hard plays all of it. Medium leaves out the nukes, the hunt for the commander and the kiting. Easy also leaves out focus fire, massed waves, radar tracking, the safe commander and upgrades, and thinks about its army half as often."
-version: "1.3"
+version: "1.4"
 author:
   name: SteveG
 tags: [learned]

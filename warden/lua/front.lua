@@ -70,6 +70,7 @@
 -- no rule names a unit, a mod or a map.
 
 local defend = require("defend")
+local stagger = require("stagger")
 local econ = require("econ")
 local enemy = require("enemy")
 local facts = require("facts")
@@ -1508,7 +1509,7 @@ end
 -- Every GUARD_EVERY ticks: each commander inside a remembered threat's
 -- reach backs away, and one idle beyond its radius walks back inside it.
 function front.guard(me, tick)
-    if state == nil or state.commander_radius == nil or tick % front.GUARD_EVERY ~= front.GUARD_PHASE then
+    if state == nil or state.commander_radius == nil or stagger.of(tick) % front.GUARD_EVERY ~= front.GUARD_PHASE then
         return
     end
     local list = me:units()

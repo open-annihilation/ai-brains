@@ -43,6 +43,7 @@
 -- (its static row), a place as a share of the map.
 
 local rng = require("rng")
+local stagger = require("stagger")
 
 local army = {}
 
@@ -137,6 +138,10 @@ local world_width, world_height = 1, 1
 local numbers = {}
 local last_seen = {}
 local last_order = {}
+-- The route answers kept (reaches_cell), since when, and the turn they were last asked in.
+local route_seen = {}
+local route_since = 0
+local route_tick = -1
 local terrain = nil
 local plan = nil
 
@@ -305,6 +310,7 @@ function army.setup(game, given)
     plan = nil
     class_names = {}
     route_seen = {}
+    route_since = 0
     route_tick = -1
     army.unreachable = 0
     army.unreachable_squads = 0
@@ -816,28 +822,38 @@ local function class_of(type_index)
 end
 
 -- Whether a unit of `class` standing at (x, z) has a route to the cell's
--- centre. `map:route` reads the terrain whether or not the seat has seen
--- it (map:reachable without full awareness takes unseen ground as open).
--- Asked once per class, start cell and goal a turn (the answer is the first
--- member's of the start cell, so it is not kept past the turn). At most
--- ROUTES_PER_TURN are asked in one turn: a scattered squad of hundreds
--- asked a route for every 64-unit cell its members stood in, over a
--- hundred in one turn, and one such turn ran past 250 milliseconds on the
--- busy laptop and stopped the seat (R11, a water map in a mod). Nil when
--- this turn's routes are spent. R43 round 34: 8, from 24: a route costs the
--- engine about a millisecond on a fast computer and several on the build
--- farm's, and 24 in one army turn still ran past 250 milliseconds there late
--- in large games; a squad whose routes run out is ordered on the next turn.
-army.ROUTES_PER_TURN = 8
-local route_seen = {}
-local route_tick = -1
+-- centre. Asked once per class, 64-unit start cell and goal, and the answer
+-- (the first member's of the start cell) is kept for up to ROUTE_KEEP ticks:
+-- a scattered squad stands in more start cells than one turn may ask about,
+-- and it is ordered once all of them are answered. Kept for one turn only,
+-- such a squad began again on every turn, was never ordered, and cost the
+-- match every tick the turn's searches took.
+--
+-- `map:reachable` is asked first. It takes unseen ground as open, so its no
+-- is final, and it costs one look over the map for a class and turn however
+-- many cells ask; a search that finds no route goes over all the ground the
+-- unit can get to, each time. Only its yes needs `map:route`, which reads the
+-- terrain whether or not the seat has seen it. A turn asks about at most
+-- ROUTE_CLASSES classes and ROUTES_PER_TURN routes, and a search that found
+-- none is the turn's last. Nil when the turn's are spent: the squad goes on
+-- where it stopped on the next turn.
+army.ROUTES_PER_TURN = 4
+army.ROUTE_CLASSES = 3
+army.ROUTE_KEEP = 900
 local route_asked = 0
+local route_classes = {}
+local route_class_count = 0
 
 local function reaches_cell(class, x, z, cell, tick)
     if route_tick ~= tick then
-        route_seen = {}
         route_tick = tick
         route_asked = 0
+        route_classes = {}
+        route_class_count = 0
+        if tick - route_since >= army.ROUTE_KEEP or tick < route_since then
+            route_seen = {}
+            route_since = tick
+        end
     end
     local from_x = math.floor(x)
     local from_z = math.floor(z)
@@ -849,13 +865,28 @@ local function reaches_cell(class, x, z, cell, tick)
     if route_asked >= army.ROUTES_PER_TURN then
         return nil
     end
-    route_asked = route_asked + 1
+    if not route_classes[class] then
+        if route_class_count >= army.ROUTE_CLASSES then
+            return nil
+        end
+        route_classes[class] = true
+        route_class_count = route_class_count + 1
+    end
     local xs, zs = cell_centre(cell)
-    local ok, route = pcall(game.map.route, game.map, {x = from_x, z = from_z},
-        {x = math.floor(xs * world_width), z = math.floor(zs * world_height)}, class)
+    local from = {x = from_x, z = from_z}
+    local to = {x = math.floor(xs * world_width), z = math.floor(zs * world_height)}
+    local ok, meets = pcall(game.map.reachable, game.map, from, to, class)
     local reached = true
-    if ok then
-        reached = route ~= nil
+    if ok and meets == false then
+        reached = false
+    else
+        route_asked = route_asked + 1
+        local route
+        ok, route = pcall(game.map.route, game.map, from, to, class)
+        if ok and route == nil then
+            reached = false
+            route_asked = army.ROUTES_PER_TURN
+        end
     end
     route_seen[key] = reached
     return reached
@@ -1031,7 +1062,7 @@ function army.turn(me, tick)
     if deps == nil or deps.network == nil then
         return 0
     end
-    if tick % army.STEP == army.PHASE then
+    if stagger.of(tick) % army.STEP == army.PHASE then
         plan = plan_of(me, tick)
         return 0
     end

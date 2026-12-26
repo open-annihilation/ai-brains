@@ -54,6 +54,7 @@
 -- enemy here is one the seat has seen.
 
 local econ = require("econ")
+local stagger = require("stagger")
 local enemy = require("enemy")
 local facts = require("facts")
 local front = require("front")
@@ -1389,7 +1390,7 @@ local function turn(me, tick)
     if answer == nil or not transport.on() then
         return
     end
-    if tick % transport.BEAT ~= transport.PHASE then
+    if stagger.of(tick) % transport.BEAT ~= transport.PHASE then
         return
     end
     transport.me = me
@@ -1432,7 +1433,7 @@ end
 -- The seat's cover for its commander, looked at every JOB_EVERY ticks at a
 -- network level (the nap defence needs no option).
 local function watch(me, tick)
-    if tick % transport.BEAT ~= transport.PHASE or tick - (transport.cover ~= nil and transport.cover.tick or -1e9) < transport.JOB_EVERY then
+    if stagger.of(tick) % transport.BEAT ~= transport.PHASE or tick - (transport.cover ~= nil and transport.cover.tick or -1e9) < transport.JOB_EVERY then
         return
     end
     look_cover(me:units(), tick)

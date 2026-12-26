@@ -44,6 +44,7 @@
 -- tasks.
 
 local facts = require("facts")
+local stagger = require("stagger")
 local sight = require("sight")
 local squads = require("squads")
 
@@ -1119,7 +1120,7 @@ end
 
 -- Every turn of a live seat at a network level (plan.tick), on PHASE of every EVERY.
 function raid.turn(me, tick)
-    if not raid.on() or tick % raid.EVERY ~= raid.PHASE then
+    if not raid.on() or stagger.of(tick) % raid.EVERY ~= raid.PHASE then
         return
     end
     local ok, problem = pcall(turn, me, tick)

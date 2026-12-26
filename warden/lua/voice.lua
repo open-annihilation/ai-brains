@@ -29,6 +29,7 @@
 -- play goes on.
 
 local enemy = require("enemy")
+local stagger = require("stagger")
 local facts = require("facts")
 local sight = require("sight")
 local lines = require("voicelines")
@@ -478,7 +479,7 @@ local function tick_turn(me, tick)
 end
 
 function voice.tick(me, tick)
-    if not voice.ON or voice.disabled or state == nil or tick % voice.EVERY ~= voice.PHASE then
+    if not voice.ON or voice.disabled or state == nil or stagger.of(tick) % voice.EVERY ~= voice.PHASE then
         return
     end
     local ok, problem = pcall(tick_turn, me, tick)

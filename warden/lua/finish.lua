@@ -38,6 +38,7 @@
 -- (printed once) and the rest plays on.
 
 local enemy = require("enemy")
+local stagger = require("stagger")
 local facts = require("facts")
 local sight = require("sight")
 local squads = require("squads")
@@ -722,10 +723,10 @@ function finish.tick(me, tick)
         if cluster ~= nil and tick - cluster.last >= finish.CLUSTER_GAP then
             close_cluster(cluster)
         end
-        if tick % finish.PEAK_EVERY == finish.PEAK_PHASE then
+        if stagger.of(tick) % finish.PEAK_EVERY == finish.PEAK_PHASE then
             sample_force(tick)
         end
-        if finish.rank >= RANK.air and tick % finish.AIR_EVERY == finish.AIR_PHASE then
+        if finish.rank >= RANK.air and stagger.of(tick) % finish.AIR_EVERY == finish.AIR_PHASE then
             air_turn(me, tick)
         end
     end)

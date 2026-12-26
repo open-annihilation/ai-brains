@@ -49,6 +49,7 @@
 -- terrain is read in `start` (plan.setup), not on the first turn.
 
 local econ = require("econ")
+local stagger = require("stagger")
 local facts = require("facts")
 local recorder = require("recorder")
 local required = require("required")
@@ -303,7 +304,7 @@ local function step_networks(me, tick)
         -- about tick 280 in the largest package).
         return
     end
-    local phase = tick % plan.STEP
+    local phase = stagger.of(tick) % plan.STEP
     if phase == plan.STRATEGY_TICK then
         sample = module("strategy").read(me, tick)
         sample.tick = tick
@@ -405,7 +406,7 @@ function plan.tick(me, tick)
     if plan.on.matchup or plan.on.enemy then
         guarded({"matchup", "enemy"}, module("matchup").advance)
     end
-    local phase = tick % plan.STEP
+    local phase = stagger.of(tick) % plan.STEP
     local networks_turn = tick >= plan.STEP and phase >= plan.STRATEGY_TICK and phase <= plan.ENEMY_TICK
     if plan.on.army and tick >= plan.ARMY_FROM and sight.count() > 0 and not networks_turn then
         guarded({"army"}, army_turn, me, tick)

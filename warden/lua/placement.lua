@@ -47,6 +47,7 @@
 -- of the match (printed once).
 
 local enemy = require("enemy")
+local stagger = require("stagger")
 local facts = require("facts")
 local required = require("required")
 local rng = require("rng")
@@ -1264,7 +1265,7 @@ end
 -- plants can build units again. A structure ordered reclaimed is left
 -- alone for RECLAIM_REST ticks.
 function placement.reclaim(me, tick)
-    if not placement.limit_on() or tick % placement.RECLAIM_EVERY ~= placement.RECLAIM_PHASE then
+    if not placement.limit_on() or stagger.of(tick) % placement.RECLAIM_EVERY ~= placement.RECLAIM_PHASE then
         return
     end
     local limit = placement.unit_limit()
