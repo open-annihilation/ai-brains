@@ -14,12 +14,13 @@ folder at the top is one brain package, ready to pack into a `.oabrain` file.
 | Brain | What it is |
 | --- | --- |
 | [`classic`](classic/) | The engine's own computer player, written in Lua. It plays exactly as the built-in computer player does, and is the reference for how a brain is put together. |
+| [`classic-kingdoms`](classic-kingdoms/) | The engine's own computer player for Total Annihilation: Kingdoms, written in Lua. It plays exactly as the built-in computer player of Kingdoms does. |
 | [`warden`](warden/) | A computer player trained on thousands of recorded games between strong players. Neural networks choose what it builds, where it defends and when it attacks, and rules of its own run the fight, at Easy, Medium and Hard. By SteveG. |
 
 ## Using a brain
 
 Brains need a version of Open Annihilation with brain support (Classic asks
-for 0.8.6 or later, Warden for 0.9.8). Install one from the Library's
+for 0.8.6 or later, Warden for 0.9.8, Classic Kingdoms for 0.9.14). Install one from the Library's
 **Brains** tab, or open a `.oabrain` file with the game, then choose it for a
 computer seat in the skirmish setup or the battle room. A seat with no brain plays the built-in
 computer player, as it always has.
